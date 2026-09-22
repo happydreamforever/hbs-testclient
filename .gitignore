@@ -1,0 +1,8 @@
+bin/
+obj/
+*.user
+.vs/
+stress-*.csv
+*.log
+__pycache__/
+*.pyc

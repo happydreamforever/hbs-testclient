@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <!-- 11: the copied UCS crypto files use file-scoped namespaces and >>>. -->
+    <LangVersion>11</LangVersion>
+    <RootNamespace>Hbs.Core</RootNamespace>
+    <AssemblyName>Hbs.Core</AssemblyName>
+  </PropertyGroup>
+
+</Project>

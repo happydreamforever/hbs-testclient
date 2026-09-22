@@ -1,0 +1,258 @@
+using System;
+using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
+using Hbs.Core.Game;
+using Hbs.Core.Stress;
+using Hbs.Core.WebApi;
+
+namespace Hbs.Harness
+{
+    internal static class Program
+    {
+        private static int Main(string[] args)
+        {
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            if (args.Length == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h")
+            {
+                PrintUsage();
+                return 0;
+            }
+            try
+            {
+                switch (args[0])
+                {
+                    case "selftest":
+                        return Selftest(args);
+                    case "e2e":
+                        return E2eAsync(args).GetAwaiter().GetResult();
+                    case "login":
+                        return LoginAsync(args).GetAwaiter().GetResult();
+                    case "stress":
+                        return StressAsync(args).GetAwaiter().GetResult();
+                    case "webstress":
+                        return WebStressAsync(args).GetAwaiter().GetResult();
+                    default:
+                        Console.WriteLine("unknown command: " + args[0]);
+                        PrintUsage();
+                        return 2;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("error: " + ex.GetType().Name + ": " + ex.Message);
+                return 1;
+            }
+        }
+
+        private static void PrintUsage()
+        {
+            Console.WriteLine(@"HBS harness — verification and load tooling for the HBS test client
+usage:
+  Hbs.Harness selftest crypto|framing|json|roundtrip|all
+      Known-answer tests against src/Hbs.Harness/Vectors/vectors.json.
+  Hbs.Harness e2e [--python PATH] [--quiet] [--keep-report]
+      Spawns tools/mockserver.py (independent Python crypto), performs the
+      full login FSM + WebAPI + probes, and asserts the mock's decrypted
+      report matches byte-for-byte. This is the core proof.
+  Hbs.Harness login --host H --port P [--user ID --token T] [--minor 125]
+      One diagnostic login against a server; prints burst ids and nonces.
+  Hbs.Harness stress --host H --port P [-n 200] [--ramp 25] [--concurrency 50]
+                     [--mode login|hold|keepalive] [--hold 10] [--ka 3000]
+                     [--csv FILE] [--create-accounts] [--oversized] [--coalesced]
+      Game-socket load: N full login FSMs; Hung/429/crypto desyncs counted.
+  Hbs.Harness webstress --url http://H:8088 [-n 50] [--workers 8]
+                        [--endpoint login|register|players|player|alliances]
+                        [--user NAME --pass PW] [--pace] [--csv FILE]
+      WebAPI load; 429s from the 10/min/IP limiter are counted separately.
+  Hbs.Harness help");
+        }
+
+        private static string Arg(string[] args, string name, string fallback)
+        {
+            for (int i = 1; i < args.Length - 1; i++)
+            {
+                if (args[i] == name)
+                {
+                    return args[i + 1];
+                }
+            }
+            return fallback;
+        }
+
+        private static bool HasFlag(string[] args, string name)
+        {
+            foreach (string a in args)
+            {
+                if (a == name)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static int IntArg(string[] args, string name, int fallback)
+        {
+            string value = Arg(args, name, null);
+            int parsed;
+            if (value != null && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+            {
+                return parsed;
+            }
+            return fallback;
+        }
+
+        private static long LongArg(string[] args, string name, long fallback)
+        {
+            string value = Arg(args, name, null);
+            long parsed;
+            if (value != null && long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+            {
+                return parsed;
+            }
+            return fallback;
+        }
+
+        // ---------------------------------------------------------------- selftest
+
+        private static int Selftest(string[] args)
+        {
+            string which = args.Length > 1 ? args[1] : "all";
+            int failures = 0;
+            if (which == "crypto" || which == "all")
+            {
+                failures += SelfTests.RunCrypto();
+            }
+            if (which == "framing" || which == "all")
+            {
+                failures += SelfTests.RunFraming();
+            }
+            if (which == "json" || which == "all")
+            {
+                failures += SelfTests.RunJson();
+            }
+            if (which == "roundtrip" || which == "all")
+            {
+                failures += SelfTests.RunRoundtrip();
+            }
+            if (failures != 0)
+            {
+                Console.WriteLine("selftest: " + failures + " suite(s) failed");
+            }
+            return failures == 0 ? 0 : 1;
+        }
+
+        // ---------------------------------------------------------------- e2e
+
+        private static async Task<int> E2eAsync(string[] args)
+        {
+            string python = Arg(args, "--python", Environment.GetEnvironmentVariable("HBS_PYTHON") ?? "python3");
+            bool quiet = HasFlag(args, "--quiet");
+            bool keep = HasFlag(args, "--keep-report");
+            return await E2e.RunAsync(python, quiet, keep);
+        }
+
+        // ---------------------------------------------------------------- login
+
+        private static async Task<int> LoginAsync(string[] args)
+        {
+            string host = Arg(args, "--host", "127.0.0.1");
+            int port = IntArg(args, "--port", 9339);
+            long userId = LongArg(args, "--user", 0);
+            string token = Arg(args, "--token", "");
+            GameSessionOptions options = GameSessionOptions.CreateDefault(host, port, userId, token);
+            options.MinorVersion = IntArg(args, "--minor", 125);
+            GameSession session = new GameSession();
+            session.Log += delegate(string line)
+            {
+                Console.WriteLine("  " + line);
+            };
+            session.CryptoSyncFailed += delegate(string message)
+            {
+                Console.WriteLine("  !! " + message);
+            };
+            Console.WriteLine("login -> " + host + ":" + port + " userId=" + userId);
+            await session.ConnectAsync(options);
+            LoginResult result = await session.LoginAsync(options);
+            Console.WriteLine("outcome: " + result.Outcome
+                + (result.Success ? " playerId=" + result.PlayerId : " code=" + result.ErrorCode + " " + (result.Reason ?? result.Error)));
+            if (result.BurstIds != null)
+            {
+                Console.WriteLine("burst: " + string.Join(",", result.BurstIds.ToArray()));
+            }
+            session.Close();
+            return result.Success ? 0 : 1;
+        }
+
+        // ---------------------------------------------------------------- stress
+
+        private static async Task<int> StressAsync(string[] args)
+        {
+            string host = Arg(args, "--host", "127.0.0.1");
+            int port = IntArg(args, "--port", 9339);
+            GameStressOptions options = GameStressOptions.CreateDefault(host, port);
+            options.Sessions = IntArg(args, "-n", IntArg(args, "--sessions", 50));
+            options.RampPerSecond = IntArg(args, "--ramp", 25);
+            options.MaxConcurrent = IntArg(args, "--concurrency", Math.Max(8, options.Sessions));
+            string mode = Arg(args, "--mode", "login");
+            if (mode == "hold")
+            {
+                options.Mode = GameStressMode.HoldOpen;
+            }
+            else if (mode == "keepalive")
+            {
+                options.Mode = GameStressMode.KeepAliveLoop;
+            }
+            options.HoldSeconds = IntArg(args, "--hold", 10);
+            options.KeepAliveIntervalMs = IntArg(args, "--ka", 3000);
+            options.UserId = LongArg(args, "--user", options.UserId);
+            options.UserToken = Arg(args, "--token", options.UserToken);
+            options.CreateAccountPerSession = HasFlag(args, "--create-accounts");
+            options.OversizedProbe = HasFlag(args, "--oversized");
+            options.CoalescedProbe = HasFlag(args, "--coalesced");
+            options.CsvPath = Arg(args, "--csv", null);
+            StressSummary summary = await GameStress.RunAsync(options, delegate(string line)
+            {
+                Console.WriteLine("[stress] " + line);
+            }, CancellationToken.None);
+            return summary.Counters.Succeeded > 0 ? 0 : 1;
+        }
+
+        // ---------------------------------------------------------------- webstress
+
+        private static async Task<int> WebStressAsync(string[] args)
+        {
+            string url = Arg(args, "--url", "http://127.0.0.1:8088");
+            WebStressOptions options = WebStressOptions.CreateDefault(url);
+            options.Requests = IntArg(args, "-n", IntArg(args, "--requests", 50));
+            options.Workers = IntArg(args, "--workers", 8);
+            string endpoint = Arg(args, "--endpoint", "login");
+            if (endpoint == "register")
+            {
+                options.Endpoint = WebStressEndpoint.Register;
+            }
+            else if (endpoint == "players")
+            {
+                options.Endpoint = WebStressEndpoint.Players;
+            }
+            else if (endpoint == "player")
+            {
+                options.Endpoint = WebStressEndpoint.Player;
+            }
+            else if (endpoint == "alliances")
+            {
+                options.Endpoint = WebStressEndpoint.Alliances;
+            }
+            options.ExistingUsername = Arg(args, "--user", null);
+            options.ExistingPassword = Arg(args, "--pass", null);
+            options.PaceUnderRateLimit = HasFlag(args, "--pace");
+            options.CsvPath = Arg(args, "--csv", null);
+            StressSummary summary = await WebStress.RunAsync(options, delegate(string line)
+            {
+                Console.WriteLine("[webstress] " + line);
+            }, CancellationToken.None);
+            return summary.Counters.Attempted > 0 ? 0 : 1;
+        }
+    }
+}
