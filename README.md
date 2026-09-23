@@ -99,4 +99,6 @@ with .NET 8 SDK installed) and run `src/Hbs.TestClient/bin/Release/net48/Hbs.Tes
 - **Stress** — the harness's game/web load with the same counters.
 - **Quirks** — the server behaviour field guide (what each probe is for).
 
-See `docs/windows-e2e.md` for the full real-server E2E walkthrough.
+See `docs/windows-e2e.md` for the full real-server E2E walkthrough and
+`docs/usage.md` for the detailed manual (every harness flag, mock flag, tab,
+CSV column and the troubleshooting table).
