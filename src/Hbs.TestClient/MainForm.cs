@@ -30,6 +30,7 @@ namespace Hbs.TestClient
         private readonly WebApiPanel _webApi;
         private readonly MessageBuilderPanel _builder;
         private readonly StressPanel _stress;
+        private readonly ScenariosPanel _scenarios;
         private int _pendingCount;
         private long _droppedLines;
         private bool _logPaused;
@@ -52,10 +53,12 @@ namespace Hbs.TestClient
             _webApi = new WebApiPanel(LogLine) { Dock = DockStyle.Fill };
             _builder = new MessageBuilderPanel(LogLine, delegate { return _connection.Session; }, _connection) { Dock = DockStyle.Fill };
             _stress = new StressPanel(LogLine) { Dock = DockStyle.Fill };
+            _scenarios = new ScenariosPanel(LogLine) { Dock = DockStyle.Fill };
             _tabs.TabPages.Add(MakeTab("Connection", _connection));
             _tabs.TabPages.Add(MakeTab("WebAPI", _webApi));
             _tabs.TabPages.Add(MakeTab("Builder", _builder));
             _tabs.TabPages.Add(MakeTab("Stress", _stress));
+            _tabs.TabPages.Add(MakeTab("Scenarios", _scenarios));
             _tabs.TabPages.Add(MakeTab("Quirks", new QuirksPanel(LogLine) { Dock = DockStyle.Fill }));
             TableLayoutPanel root = new TableLayoutPanel
             {
@@ -79,6 +82,7 @@ namespace Hbs.TestClient
                 _webApi.UiTick();
                 _builder.UiTick();
                 _stress.UiTick();
+                _scenarios.UiTick();
                 GameSession session = _connection.Session;
                 bool logged = session != null && session.State == SessionState.Logged;
                 _connectionSummary.Text = logged ? session.TransportDescription + "  ·  Player " + session.PlayerId :
@@ -194,6 +198,9 @@ namespace Hbs.TestClient
                 case "Stress":
                     return "WHAT: run game-socket or HTTP load tests. HOW: set target, session count and ramp/concurrency, then start a transport. " +
                         "Fixed game credentials may replace the same player; account creation is opt-in. A silent handshake can indicate overload: inspect server logs. Results include latency; set a CSV path for per-session export.";
+                case "Scenarios":
+                    return "WHAT: design reusable message sequences and run them for distinct existing accounts. HOW: edit Send, Delay and nested Loop blocks in Designer; save definitions as JSON. " +
+                        "In Run users, import playerId,token,scenario CSV or enter accounts, select Direct TCP/TLS and start enabled users. Each user logs in automatically. Stop selected user or Stop all cancels owned sessions. JSON definitions contain no account list.";
                 case "Quirks":
                     return "WHAT: reference for the server behavior this tool was built to probe. HOW: read framing, crypto and account notes before crafting messages or interpreting failures. " +
                         "These notes describe the investigated implementation; compare with the server version you are testing.";
@@ -278,6 +285,7 @@ namespace Hbs.TestClient
             _uiTimer.Stop();
             _connection.Shutdown();
             _stress.Shutdown();
+            _scenarios.Shutdown();
         }
 
         protected override void Dispose(bool disposing)

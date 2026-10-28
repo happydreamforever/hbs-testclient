@@ -1,7 +1,7 @@
 # Desktop UI guide
 
-The desktop client uses native .NET Framework 4.8 WinForms controls. It keeps
-the five existing tabs and their usage notes, with a shared light palette,
+The desktop client uses native .NET Framework 4.8 WinForms controls. Its six
+tabs include usage notes and share a light palette,
 grouped forms and dark text/hex output. No UI framework or runtime package
 was added. The receive path also serializes the login-to-encrypted-message
 transition, fixing an initial-burst nonce race exposed by the GUI checks.
@@ -49,6 +49,9 @@ button to expand its longer instructions.
   and can be restarted. Elapsed time updates during a run; metrics and latency
   appear when the engine returns its summary. CSV Browse selects an optional
   output path without starting a test; leave it empty to skip CSV export.
+- **Scenarios:** design message/delay/loop blocks, assign distinct accounts and
+  execute concurrent TCP/TLS sessions. Designer and Run have separate large
+  work areas. See [scenario guide](scenarios.md) for editing and cancellation.
 - **Quirks:** the existing protocol reference remains available.
 
 The shared log starts collapsed; **Show log** expands it and **Hide log**
@@ -107,13 +110,13 @@ Checked on 2026-10-28:
 | Check | Result |
 | --- | --- |
 | Release solution cross-build with .NET SDK 8.0.426 | Passed, zero warnings and errors. |
-| Harness `selftest all` | All four suites passed, including TLS certificate policy, transport lifetime, auth ordering and stress cancellation. |
+| Harness `selftest all` | All five suites passed, including 98 scenario assertions, TLS policy, auth ordering and cancellation. |
 | Python mock `--selftest` | Independent crypto and payload checks passed. |
 | Harness `e2e --quiet` | Passed; decrypted bytes, nonce progression, HTTP and protocol probes agree. |
 | Actual compiled HBS readers, writers and decoders | 625 contract assertions passed without starting listeners or a database. |
-| WinForms under private Mono 6.12 + Xvfb | 53 layout, selector, certificate dialog, validation, independent Stop/restart and shutdown checks passed. |
-| Actual HBS net48/Mono + disposable MongoDB, both game transports | 21 direct and 23 TLS protocol checks passed. |
-| Actual WinForms actions against that HBS | 80 direct-mode and 80 TLS-mode checks passed, with zero crypto failures. |
+| WinForms under private Mono 6.12 + Xvfb | 77 layout, scenario editor, selector, certificate dialog, validation, progress and shutdown checks passed. |
+| Actual HBS net48/Mono + disposable MongoDB, both game transports | Three distinct users completed different assigned scenarios with zero crypto failures. |
+| Actual WinForms actions against that HBS | 91 direct-mode and 91 TLS-mode checks passed, with zero crypto failures. |
 | Native Windows rendering and DPI | Requires the Windows interaction checklist above. |
 
 The UI checks include maximum/minimum window sizes, larger result panes,
@@ -122,9 +125,9 @@ Synthetic runner tasks exercise independent Stop/restart and completed result
 rendering; they do not measure server capacity. Test certificates stay private
 to the fixtures and are never installed into the machine trust store.
 
-The real-server UI runs exercised Connect, encrypted login/OwnHomeData,
-Keepalive, Visit home, Builder send-and-wait, Builder authentication on a fresh
-connection, WebAPI register/login and disconnect in both transport modes. The
-final run rebuilt against the final auth-close guards and minimum-window
-viewport change. Isolated HBS and MongoDB processes exited cleanly, and the
-fixture's read-only legacy Saves were unchanged.
+The real-server scenario UI runs exercised distinct account assignments,
+encrypted login, Keepalive, Visit home and GoHome in nested loops, event CSV,
+Stop selected user, Stop all, restart and application shutdown during a run.
+Both transports used the final built scenario engine and UI. Isolated HBS and
+MongoDB processes exited cleanly; read-only legacy Saves remained unchanged.
+See [scenario verification](scenarios.md#implementation-and-validation).

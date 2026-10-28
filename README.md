@@ -17,12 +17,13 @@ HbsTestClient.sln
 │   ├── Game/             GameSession: full login FSM, waiter backlog,
 │   │                     decrypt-phase parking, wire probes
 │   ├── Stress/           GameStress + WebStress, counters, CSV exporter
+│   ├── Scenarios/        nested message/delay/loop sequences, account pool, runner
 │   ├── WebApi/           WebApiClient (HttpWebRequest) + MiniJson
 │   ├── Binary/Text/      ByteWriter/ByteReader, HexDump
-├── src/Hbs.TestClient    net48 WinForms UI (5 tabs; compiles on Linux,
+├── src/Hbs.TestClient    net48 WinForms UI (6 tabs; compiles on Linux,
 │                         RUN it on Windows)
 ├── src/Hbs.Harness       net8.0 console: selftest / e2e / login /
-│                         stress / webstress — the verification chain
+│                         stress / webstress / scenario — the verification chain
 ├── tools/mockserver.py   stdlib-ONLY Python mock server with INDEPENDENT
 │                         crypto (RFC 7748 bignum X25519, spec Salsa20/
 │                         Poly1305, blake2b) + --api HTTP mode + --selftest
@@ -103,6 +104,8 @@ with .NET 8 SDK installed) and run `src/Hbs.TestClient/bin/Release/net48/Hbs.Tes
   preview; send auto-SecretBoxed, as raw bytes, or send-and-wait.
 - **Stress** — grouped game/web controls, independent stop/restart, completed-run
   metrics and latency, detailed results and CSV file selection.
+- **Scenarios** — editable message/delay/nested-loop blocks, distinct accounts,
+  TCP/TLS, per-user Stop and detailed event CSV. See [scenario guide](docs/scenarios.md).
 - **Quirks** — the server behaviour field guide (what each probe is for).
 
 The window starts maximized. Builder, WebAPI and Stress use side-by-side

@@ -34,6 +34,10 @@ namespace Hbs.Harness
                         return StressAsync(args).GetAwaiter().GetResult();
                     case "webstress":
                         return WebStressAsync(args).GetAwaiter().GetResult();
+                    case "scenario":
+                        return ScenarioCommand.RunAsync(args).GetAwaiter().GetResult();
+                    case "scenario-example":
+                        return ScenarioCommand.Example(args);
                     default:
                         Console.WriteLine("unknown command: " + args[0]);
                         PrintUsage();
@@ -51,7 +55,7 @@ namespace Hbs.Harness
         {
             Console.WriteLine(@"HBS harness — verification and load tooling for the HBS test client
 usage:
-  Hbs.Harness selftest crypto|framing|json|roundtrip|all
+  Hbs.Harness selftest crypto|framing|json|roundtrip|scenarios|all
       Known-answer tests against src/Hbs.Harness/Vectors/vectors.json.
   Hbs.Harness e2e [--python PATH] [--quiet] [--keep-report]
       Spawns tools/mockserver.py (independent Python crypto), performs the
@@ -74,6 +78,13 @@ usage:
                         [--endpoint login|register|players|player|alliances]
                         [--user NAME --pass PW] [--pace] [--csv FILE]
       WebAPI load; 429s from the 10/min/IP limiter are counted separately.
+  Hbs.Harness scenario --file scenario.json --accounts users.csv [--host H --port P]
+                       [--concurrency 4 --ramp 4 --csv events.csv]
+                       [--tls --tls-name NAME --tls-pin SHA256 --tls-timeout 10000]
+      Run assigned message/delay/loop scenarios on distinct existing accounts.
+      Ctrl+C stops all sessions. Failed/canceled runs return a nonzero exit code.
+  Hbs.Harness scenario-example --out scenario.json
+      Write a starter project without creating accounts or embedding tokens.
   Hbs.Harness help");
         }
 
@@ -144,6 +155,10 @@ usage:
             if (which == "roundtrip" || which == "all")
             {
                 failures += SelfTests.RunRoundtrip();
+            }
+            if (which == "scenarios" || which == "all")
+            {
+                failures += SelfTests.RunScenarios();
             }
             if (failures != 0)
             {

@@ -314,6 +314,15 @@ Settings on the left scroll independently from the result area on the right;
 the divider adjusts their widths. Game stress has its own Direct TCP/TLS
 selector and certificate settings. WebAPI transport follows its HTTP/HTTPS URL.
 
+### Scenarios
+
+Use the Scenarios tab for custom message sequences across distinct accounts.
+Its Designer supports typed messages, expected replies, delays and nested
+loops. Run assigns accounts to scenarios, selects TCP/TLS, concurrency and
+ramp, and displays per-user progress. Stop selected user and Stop all cancel
+owned sessions. JSON stores definitions; CSV imports account assignments and
+exports detailed events. See [the complete scenario guide](scenarios.md).
+
 ### Shared activity log
 
 The log starts collapsed; use **Show log / Hide log** to change its visibility.

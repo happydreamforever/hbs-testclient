@@ -47,6 +47,14 @@ namespace Hbs.Core.Game
         // this race constant); keyed by frame id, bounded, drained on wait.
         private readonly Dictionary<int, List<Frame>> _backlog = new Dictionary<int, List<Frame>>();
         private readonly object _waiterLock = new object();
+        // Scenario requests have an exclusive fresh-only reply consumer. Legacy
+        // waiters retain their existing backlog/broadcast behavior separately.
+        private FreshRequest _freshRequest;
+        private sealed class FreshRequest
+        {
+            internal int ReplyId;
+            internal TaskCompletionSource<Frame> Completion = new TaskCompletionSource<Frame>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
         // Post-auth frames that arrived before 20104's RNonce was parsed.
         private readonly List<Frame> _pendingPostAuth = new List<Frame>();
         // One receive gate covers RNonce publication, parked-frame draining,
@@ -899,6 +907,60 @@ namespace Hbs.Core.Game
 
         // ------------------------------------------------------------------ waiters
 
+        /// <summary>Registers an exclusive fresh reply waiter before writing.
+        /// Ignores the legacy backlog; returns null on timeout/close, throws on
+        /// cancellation. Only one such request may be active on this session.
+        /// Same-ID late/unsolicited replies have no protocol correlation ID;
+        /// callers should close the session after timeout before another request.</summary>
+        public async Task<Frame> SendAndWaitAsync(int id, byte[] payload, int version,
+            int expectedReplyId, int timeoutMs, CancellationToken cancellationToken)
+        {
+            if (expectedReplyId < 1 || expectedReplyId > ushort.MaxValue) throw new ArgumentOutOfRangeException("expectedReplyId");
+            if (timeoutMs < 1) throw new ArgumentOutOfRangeException("timeoutMs");
+            ValidateSendFrame(id, payload, version, _state == SessionState.Logged);
+            cancellationToken.ThrowIfCancellationRequested();
+            FreshRequest request = new FreshRequest { ReplyId = expectedReplyId };
+            lock (_waiterLock)
+            {
+                ThrowIfClosed();
+                if (_freshRequest != null) throw new InvalidOperationException("This session already has a request awaiting a fresh reply.");
+                if (_waiters.ContainsKey(expectedReplyId))
+                    throw new InvalidOperationException("A legacy waiter already owns this reply ID.");
+                _freshRequest = request;
+            }
+            using (CancellationTokenRegistration canceled = cancellationToken.Register(delegate
+            {
+                RemoveFreshRequest(request);
+                request.Completion.TrySetCanceled();
+            }))
+            using (CancellationTokenRegistration closed = _disposeCts.Token.Register(delegate
+            {
+                RemoveFreshRequest(request);
+                request.Completion.TrySetResult(null);
+            }))
+            using (CancellationTokenSource timeout = new CancellationTokenSource())
+            {
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    ThrowIfClosed();
+                    SendFrame(id, payload, version);
+                    Task done = await Task.WhenAny(request.Completion.Task, Task.Delay(timeoutMs, timeout.Token)).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return done == request.Completion.Task ? await request.Completion.Task.ConfigureAwait(false) : null;
+                }
+                finally { timeout.Cancel(); RemoveFreshRequest(request); }
+            }
+        }
+
+        private void RemoveFreshRequest(FreshRequest request)
+        {
+            lock (_waiterLock)
+            {
+                if (ReferenceEquals(_freshRequest, request)) _freshRequest = null;
+            }
+        }
+
         /// <summary>Resolves with the next frame of this id, or null on timeout/close.</summary>
         public async Task<Frame> WaitFrameAsync(int id, int timeoutMs)
         {
@@ -967,6 +1029,8 @@ namespace Hbs.Core.Game
         {
             lock (_waiterLock)
             {
+                if (_freshRequest != null && _freshRequest.ReplyId == id)
+                    throw new InvalidOperationException("A fresh request already owns this reply ID.");
                 List<Frame> queued;
                 if (_backlog.TryGetValue(id, out queued) && queued.Count > 0)
                 {
@@ -1007,6 +1071,13 @@ namespace Hbs.Core.Game
             TaskCompletionSource<Frame>[] toComplete;
             lock (_waiterLock)
             {
+                if (_freshRequest != null && _freshRequest.ReplyId == frame.Id)
+                {
+                    FreshRequest request = _freshRequest;
+                    _freshRequest = null;
+                    request.Completion.TrySetResult(frame);
+                    return true;
+                }
                 List<TaskCompletionSource<Frame>> list;
                 if (!_waiters.TryGetValue(frame.Id, out list))
                 {
@@ -1045,6 +1116,11 @@ namespace Hbs.Core.Game
             }
             lock (_waiterLock)
             {
+                if (_freshRequest != null)
+                {
+                    all.Add(_freshRequest.Completion);
+                    _freshRequest = null;
+                }
                 foreach (KeyValuePair<int, List<TaskCompletionSource<Frame>>> kv in _waiters)
                 {
                     all.AddRange(kv.Value);

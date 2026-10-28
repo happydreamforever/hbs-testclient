@@ -346,6 +346,8 @@ namespace Hbs.Harness
             return _failures.Count == 0 ? 0 : 1;
         }
 
+        public static int RunScenarios() { return ScenarioTests.Run(); }
+
         private static void Report(string name)
         {
             if (_failures.Count == 0)
