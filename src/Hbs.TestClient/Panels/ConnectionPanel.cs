@@ -8,257 +8,264 @@ using Hbs.Core.Protocol;
 
 namespace Hbs.TestClient
 {
-    /// <summary>
-    /// One interactive game session: full login FSM (10100 → 20100 → 10101 →
-    /// 20104/20103 → SecretBox phase), keepalives, and a live view of the
-    /// session state, nonces and counters.
-    /// </summary>
+    /// <summary>One interactive session; controls are read only on the UI thread.</summary>
     public class ConnectionPanel : Panel, IUiTick
     {
         private readonly Action<string> _log;
-
-        private TextBox _host;
-        private TextBox _port;
-        private TextBox _userId;
-        private TextBox _token;
-        private TextBox _minor;
-
-        private Button _connect;
-        private Button _login;
-        private Button _keepAlive;
-        private Button _visit;
-        private Button _closeBtn;
-
-        private readonly Label _state = MakeStatus();
-        private readonly Label _player = MakeStatus();
-        private readonly Label _burst = MakeStatus();
-        private readonly Label _nonces = MakeStatus();
-        private readonly Label _counters = MakeStatus();
-
+        private readonly TextBox _host = new TextBox { Text = "127.0.0.1", Dock = DockStyle.Fill };
+        private readonly TextBox _port = new TextBox { Text = "9339", Dock = DockStyle.Fill };
+        private readonly TextBox _userId = new TextBox { Text = "0", Dock = DockStyle.Fill };
+        private readonly TextBox _token = new TextBox { Dock = DockStyle.Fill, UseSystemPasswordChar = true };
+        private readonly TextBox _minor = new TextBox { Text = "125", Dock = DockStyle.Fill };
+        private readonly CheckBox _showToken = new CheckBox { Text = "Show token", AutoSize = true };
+        private readonly Label _accountHint = new Label { AutoSize = true, MaximumSize = new Size(430, 0), Tag = "muted" };
+        private readonly Label _state = Status();
+        private readonly Label _player = Status();
+        private readonly Label _burst = Status();
+        private readonly Label _nonces = Status();
+        private readonly Label _counters = Status();
+        private readonly Button _connect;
+        private readonly Button _login;
+        private readonly Button _keepAlive;
+        private readonly Button _visit;
+        private readonly Button _close;
         private GameSession _session;
         private LoginResult _lastLogin;
-        private long _cryptoFailures;
+        private bool _busy;
+        private volatile bool _shuttingDown;
+        private volatile bool _connectInFlight;
 
         public ConnectionPanel(Action<string> log)
         {
             _log = log;
             DoubleBuffered = true;
-
-            TableLayoutPanel grid = new TableLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                Height = 210,
-                ColumnCount = 4,
-                AutoSize = false,
-                Padding = new Padding(10)
-            };
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 240));
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-
-            _host = AddRow(grid, "Host", "127.0.0.1");
-            _port = AddRow(grid, "Port", "9339");
-            _userId = AddRow(grid, "UserID", "0", "0 or empty → the server CREATES a new account (quirk)");
-            _token = AddRow(grid, "UserToken", "", "empty → account creation; wrong token + positive id logs in anyway");
-            _minor = AddRow(grid, "Minor version", "125", "server gate: anything but 30.125 is rejected with 20103 code 8");
-
-            TableLayoutPanel buttons = new TableLayoutPanel { Dock = DockStyle.Top, Height = 40, ColumnCount = 5, Padding = new Padding(10, 4, 10, 4) };
-            for (int i = 0; i < 5; i++)
-            {
-                buttons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
-            }
-            _connect = MakeButton("Connect (10100)", delegate { Run(SafeConnect); });
-            _login = MakeButton("Login (10101)", delegate { Run(SafeLogin); });
-            _keepAlive = MakeButton("KeepAlive (10108)", delegate { Run(SafeKeepAlive); });
-            _visit = MakeButton("Visit home (14113)", delegate { Run(SafeVisit); });
-            _closeBtn = MakeButton("Close", delegate { Run(SafeClose); });
-            buttons.Controls.Add(_connect, 0, 0);
-            buttons.Controls.Add(_login, 1, 0);
-            buttons.Controls.Add(_keepAlive, 2, 0);
-            buttons.Controls.Add(_visit, 3, 0);
-            buttons.Controls.Add(_closeBtn, 4, 0);
-
-            TableLayoutPanel status = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(10) };
-            status.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
-            status.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            AddStatus(status, "Session", _state);
-            AddStatus(status, "Login", _player);
-            AddStatus(status, "Burst", _burst);
-            AddStatus(status, "Nonces", _nonces);
-            AddStatus(status, "Counters", _counters);
-
-            Controls.Add(status);
-            Controls.Add(buttons);
-            Controls.Add(grid);
+            AutoScroll = true;
+            TableLayoutPanel root = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 3 };
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            TableLayoutPanel forms = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1 };
+            forms.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            forms.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            TableLayoutPanel endpoint = FormGrid();
+            AddField(endpoint, "Host", _host);
+            AddField(endpoint, "TCP port", _port);
+            AddField(endpoint, "Minor version", _minor);
+            endpoint.Controls.Add(new Label { Text = "Game protocol 30.125 · default port 9339", AutoSize = true, Tag = "muted" }, 0, endpoint.RowCount++);
+            endpoint.SetColumnSpan(endpoint.GetControlFromPosition(0, endpoint.RowCount - 1), 2);
+            forms.Controls.Add(Card("Server endpoint", endpoint), 0, 0);
+            TableLayoutPanel account = FormGrid();
+            AddField(account, "User ID", _userId);
+            AddField(account, "User token", _token);
+            account.Controls.Add(_showToken, 1, account.RowCount++);
+            account.Controls.Add(_accountHint, 0, account.RowCount++);
+            account.SetColumnSpan(_accountHint, 2);
+            forms.Controls.Add(Card("Player credentials", account), 1, 0);
+            root.Controls.Add(forms, 0, 0);
+            FlowLayoutPanel actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(0, 8, 0, 8) };
+            _connect = ActionButton("Connect TCP", SafeConnect);
+            _login = ActionButton("Log in", SafeLogin, "primary");
+            _keepAlive = ActionButton("Send keepalive", SafeKeepAlive);
+            _visit = ActionButton("Visit home", SafeVisit);
+            _close = ActionButton("Disconnect", SafeClose, "danger");
+            actions.Controls.AddRange(new Control[] { _connect, _login, _keepAlive, _visit, _close });
+            root.Controls.Add(actions, 0, 1);
+            TableLayoutPanel details = FormGrid();
+            AddField(details, "Session state", _state);
+            AddField(details, "Login result", _player);
+            AddField(details, "Login burst", _burst);
+            AddField(details, "Crypto nonces", _nonces);
+            AddField(details, "Traffic", _counters);
+            root.Controls.Add(Card("Session details", details), 0, 2);
+            Controls.Add(root);
+            _showToken.CheckedChanged += delegate { _token.UseSystemPasswordChar = !_showToken.Checked; };
+            _userId.TextChanged += delegate { UpdateAccountHint(); };
+            _token.TextChanged += delegate { UpdateAccountHint(); };
+            UiTheme.Apply(this);
+            UpdateAccountHint();
+            UiTick();
         }
 
-        /// <summary>The live session (may be null) — the Builder tab sends on it.</summary>
-        public GameSession Session
-        {
-            get { return _session; }
-        }
+        public GameSession Session { get { return _session; } }
 
         public void Shutdown()
         {
-            GameSession s = _session;
-            if (s != null)
-            {
-                s.Close();
-            }
+            _shuttingDown = true;
+            GameSession session = _session;
+            // A connection being established is closed by its worker after completion.
+            // Closing an unconnected GameSession would consume its one-shot Close guard.
+            if (session != null && !_connectInFlight) session.Close();
         }
 
         public void UiTick()
         {
-            GameSession s = _session;
-            if (s == null)
+            GameSession session = _session;
+            bool logged = session != null && session.State == SessionState.Logged;
+            bool usable = session != null && session.IsUsable;
+            UseWaitCursor = _busy;
+            _state.Text = _busy ? "Working…  " + (session == null ? string.Empty : session.State.ToString()) :
+                session == null ? "Disconnected — ready to connect" : session.State.ToString();
+            _state.ForeColor = logged ? UiTheme.Success : UiTheme.Muted;
+            _connect.Enabled = !_busy && !usable;
+            _login.Enabled = !_busy && !logged;
+            _keepAlive.Enabled = _visit.Enabled = !_busy && logged;
+            _close.Enabled = !_busy && session != null && session.State != SessionState.Closed;
+            _host.Enabled = _port.Enabled = !_busy && !usable;
+            _userId.Enabled = _token.Enabled = _minor.Enabled = !_busy && !logged;
+            _showToken.Enabled = !_busy;
+            if (session == null)
             {
-                _state.Text = "no session";
-                _nonces.Text = "-";
-                _counters.Text = "-";
+                _nonces.Text = _counters.Text = "—";
                 return;
             }
-            _state.Text = s.State + (s.IsUsable ? " (usable)" : "");
-            string snonce = s.SNonceHex == null ? "-" : s.SNonceHex.Substring(0, Math.Min(16, s.SNonceHex.Length)) + "…";
-            string rnonce = s.RNonceHex == null ? "-" : s.RNonceHex.Substring(0, Math.Min(16, s.RNonceHex.Length)) + "…";
-            _nonces.Text = "SNonce " + snonce + "   RNonce " + rnonce + "   cryptoFailures " + (_cryptoFailures + s.CryptoFailures);
-            _counters.Text = "in " + s.BytesIn + " B / " + s.FramesReceived + " frames   out " + s.BytesOut + " B / " + s.FramesSent + " frames";
+            _nonces.Text = "S " + ShortNonce(session.SNonceHex) + "   R " + ShortNonce(session.RNonceHex) +
+                "   crypto failures " + session.CryptoFailures;
+            _counters.Text = string.Format("Received {0:N0} B / {1:N0} frames   ·   Sent {2:N0} B / {3:N0} frames",
+                session.BytesIn, session.FramesReceived, session.BytesOut, session.FramesSent);
         }
 
-        // ---------------------------------------------------------------- actions
-
-        private void Run(Func<Task> action)
+        private async void Run(Func<Task> action)
         {
-            Task.Run(async delegate
+            if (_busy || _shuttingDown) return;
+            _busy = true;
+            UiTick();
+            try { await action(); }
+            catch (Exception ex)
             {
-                try
-                {
-                    await action();
-                }
-                catch (Exception ex)
-                {
-                    _log("error: " + ex.GetType().Name + ": " + ex.Message);
-                }
-            });
+                _log("connection error: " + ex.Message);
+                if (!_shuttingDown && !IsDisposed) { _player.Text = ex.Message; _player.ForeColor = UiTheme.Danger; }
+            }
+            finally
+            {
+                _busy = false;
+                if (!_shuttingDown && !IsDisposed) UiTick();
+            }
         }
 
         private GameSessionOptions OptionsFromUi()
         {
-            GameSessionOptions o = GameSessionOptions.CreateDefault(
-                _host.Text.Trim(), int.Parse(_port.Text.Trim()), 0, "");
-            long uid;
-            if (long.TryParse(_userId.Text.Trim(), out uid))
-            {
-                o.UserID = uid;
-            }
-            o.UserToken = _token.Text;
-            int minor;
-            if (int.TryParse(_minor.Text.Trim(), out minor))
-            {
-                o.MinorVersion = minor;
-            }
-            o.WaitForBurst = true;
-            return o;
+            int port, minor;
+            long user;
+            if (string.IsNullOrWhiteSpace(_host.Text)) throw new ArgumentException("Enter a server host.");
+            if (!int.TryParse(_port.Text, out port) || port < 1 || port > 65535) throw new ArgumentException("Port must be between 1 and 65535.");
+            if (!long.TryParse(_userId.Text.Length == 0 ? "0" : _userId.Text, out user)) throw new ArgumentException("User ID must be a whole number.");
+            if (!int.TryParse(_minor.Text, out minor) || minor < 0) throw new ArgumentException("Minor version must be a non-negative whole number.");
+            GameSessionOptions options = GameSessionOptions.CreateDefault(_host.Text.Trim(), port, user, _token.Text);
+            options.MinorVersion = minor;
+            options.WaitForBurst = true;
+            return options;
         }
 
         private async Task SafeConnect()
         {
-            Shutdown();
-            GameSessionOptions o = OptionsFromUi();
-            GameSession s = new GameSession();
-            s.Log += delegate(string line) { _log(line); };
-            s.CryptoSyncFailed += delegate(string message) { _log("! " + message); };
-            _cryptoFailures = 0;
-            _session = s;
-            await s.ConnectAsync(o);
-            _log("connected to " + o.Host + ":" + o.Port);
+            GameSessionOptions options = OptionsFromUi();
+            if (_session != null) _session.Close();
+            _lastLogin = null;
+            _player.Text = "Not logged in";
+            _burst.Text = "—";
+            GameSession session = new GameSession();
+            session.Log += _log;
+            session.CryptoSyncFailed += delegate(string message) { _log("Crypto: " + message); };
+            _session = session;
+            _connectInFlight = true;
+            await Task.Run(async delegate
+            {
+                try { await session.ConnectAsync(options); }
+                finally
+                {
+                    _connectInFlight = false;
+                    if (_shuttingDown) session.Close();
+                }
+            });
+            if (!_shuttingDown) _log("TCP connected to " + options.Host + ":" + options.Port + ". Log in to perform the handshake.");
         }
 
         private async Task SafeLogin()
         {
-            if (_session == null || !_session.IsUsable)
+            GameSessionOptions options = OptionsFromUi();
+            if (_session == null || !_session.IsUsable) await SafeConnect();
+            if (_shuttingDown) return;
+            GameSession session = _session;
+            LoginResult result = await Task.Run(delegate { return session.LoginAsync(options); });
+            if (_shuttingDown || IsDisposed) return;
+            _lastLogin = result;
+            _player.Text = result.Success ? string.Format("Player {0}  ·  {1:N0} ms", result.PlayerId, result.TotalMs) :
+                result.Outcome + (result.ErrorCode == 0 ? string.Empty : "  ·  code " + result.ErrorCode) + "  " + (result.Error ?? result.Reason);
+            _player.ForeColor = result.Success ? UiTheme.Success : UiTheme.Danger;
+            _burst.Text = result.BurstIds == null || result.BurstIds.Count == 0 ? "No post-login burst recorded" : string.Join(", ", result.BurstIds);
+            _log("Login: " + result.Outcome + "; player " + result.PlayerId);
+        }
+
+        private Task SafeKeepAlive()
+        {
+            GameSession session = _session;
+            return Task.Run(async delegate
             {
-                await SafeConnect();
-            }
-            _lastLogin = await _session.LoginAsync(OptionsFromUi());
-            _log("login outcome: " + _lastLogin.Outcome + " playerId=" + _lastLogin.PlayerId
-                + (_lastLogin.ErrorCode != 0 ? " errorCode=" + _lastLogin.ErrorCode : ""));
+                session.SendFrame(MessageIds.KeepAlive, new byte[0], 1);
+                Frame reply = await session.WaitFrameAsync(MessageIds.KeepAliveOk, 4000);
+                _log(reply == null ? "Keepalive: no 20108 within 4 seconds." : "Keepalive: 10108 → 20108 OK.");
+            });
         }
 
-        private async Task SafeKeepAlive()
+        private Task SafeVisit()
         {
-            if (_session == null || !_session.IsUsable)
+            GameSession session = _session;
+            long player = _lastLogin != null && _lastLogin.PlayerId > 0 ? _lastLogin.PlayerId : session.PlayerId;
+            return Task.Run(async delegate
             {
-                _log("no usable session — Connect+Login first");
-                return;
-            }
-            _session.SendFrame(MessageIds.KeepAlive, new byte[0], 1);
-            Frame ok = await _session.WaitFrameAsync(MessageIds.KeepAliveOk, 4000);
-            _log(ok != null ? "10108 → 20108 ok" : "10108: no 20108 within 4 s");
+                ByteWriter writer = new ByteWriter();
+                writer.AddLong(player);
+                writer.AddInt(0);
+                session.SendFrame(MessageIds.VisitHome, writer.ToArray(), 1);
+                Frame reply = await session.WaitFrameAsync(MessageIds.VisitedHomeData, 4000);
+                _log(reply == null ? "Visit home: no 24113 within 4 seconds." : "Visit home: 24113 received (" + reply.Payload.Length + " B decrypted).");
+            });
         }
 
-        private async Task SafeVisit()
+        private Task SafeClose()
         {
-            if (_session == null || !_session.IsUsable)
-            {
-                _log("no usable session — Connect+Login first");
-                return;
-            }
-            ByteWriter w = new ByteWriter();
-            w.AddLong(_lastLogin != null && _lastLogin.PlayerId > 0 ? _lastLogin.PlayerId : 100000);
-            w.AddInt(0);
-            _session.SendFrame(MessageIds.VisitHome, w.ToArray(), 1);
-            Frame visited = await _session.WaitFrameAsync(MessageIds.VisitedHomeData, 4000);
-            _log(visited != null
-                ? "14113 → 24113 ok (" + visited.Payload.Length + "B decrypted)"
-                : "14113: no 24113 within 4 s");
+            if (_session != null) _session.Close();
+            _log("Session disconnected.");
+            return Task.FromResult(0);
         }
 
-        private async Task SafeClose()
+        private void UpdateAccountHint()
         {
-            if (_session != null)
-            {
-                _session.Close();
-                _log("session closed");
-            }
-            await Task.FromResult(0);
+            long id;
+            _accountHint.Text = string.IsNullOrEmpty(_token.Text) || (long.TryParse(_userId.Text, out id) && id <= 0)
+                ? "This login will create a server account. Use an existing ID and token to reconnect."
+                : "Existing account credentials. WebAPI pairing can override the game account on this IP.";
         }
 
-        // ---------------------------------------------------------------- layout helpers
-
-        private static TextBox AddRow(TableLayoutPanel grid, string label, string value, string hint = null)
+        private static string ShortNonce(string value) { return string.IsNullOrEmpty(value) ? "—" : value.Substring(0, Math.Min(16, value.Length)) + "…"; }
+        private static Label Status() { return new Label { Text = "—", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, MinimumSize = new Size(0, 28) }; }
+        private Button ActionButton(string text, Func<Task> action, string role = null)
         {
-            int row = grid.RowCount;
-            grid.RowCount = row + 1;
-            grid.Controls.Add(new Label { Text = label, TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
-            TextBox box = new TextBox { Text = value, Dock = DockStyle.Fill };
-            if (hint != null)
-            {
-                new ToolTip().SetToolTip(box, hint);
-            }
-            grid.Controls.Add(box, 1, row);
-            grid.SetColumnSpan(box, 3);
-            return box;
+            Button button = new Button { Text = text, AutoSize = true, MinimumSize = new Size(126, 36), Tag = role };
+            button.Click += delegate { Run(action); };
+            return button;
         }
-
-        private static Label MakeStatus()
+        private static TableLayoutPanel FormGrid()
         {
-            return new Label { Text = "-", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            TableLayoutPanel grid = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Padding = new Padding(12), Margin = new Padding(0) };
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            return grid;
         }
-
-        private static void AddStatus(TableLayoutPanel grid, string label, Label value)
+        private static void AddField(TableLayoutPanel grid, string title, Control value)
         {
-            int row = grid.RowCount;
-            grid.RowCount = row + 1;
-            grid.Controls.Add(new Label { Text = label, TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Fill }, 0, row);
+            int row = grid.RowCount++;
+            grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            grid.Controls.Add(new Label { Text = title, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 7, 10, 8), Tag = "muted" }, 0, row);
+            value.Margin = new Padding(0, 4, 0, 5);
             grid.Controls.Add(value, 1, row);
         }
-
-        private static Button MakeButton(string text, EventHandler onClick)
+        private static GroupBox Card(string title, Control content, bool autoSize = true)
         {
-            Button b = new Button { Text = text, Dock = DockStyle.Fill, Height = 30 };
-            b.Click += onClick;
-            return b;
+            GroupBox card = new GroupBox { Text = title, Dock = autoSize ? DockStyle.Top : DockStyle.Fill, AutoSize = autoSize, Padding = new Padding(3, 6, 3, 3), Margin = new Padding(0, 0, 10, 0) };
+            card.Controls.Add(content);
+            return card;
         }
     }
 }

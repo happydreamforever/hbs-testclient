@@ -43,6 +43,8 @@ namespace Hbs.Core.Game
         private readonly object _waiterLock = new object();
         // Post-auth frames that arrived before 20104's RNonce was parsed.
         private readonly List<Frame> _pendingPostAuth = new List<Frame>();
+        // One receive gate covers RNonce publication, parked-frame draining,
+        // live decryption and callbacks so none can overtake wire order.
         private readonly object _pendingLock = new object();
         private volatile bool _decryptPhase;
         private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
@@ -518,17 +520,17 @@ namespace Hbs.Core.Game
                 CompleteWaiters(frame);
                 return;
             }
-            if (_rnonce == null)
+            lock (_pendingLock)
             {
-                // Auth reply seen but the RNonce not parsed yet — park in
-                // arrival order; SetRNonce drains us once it is known.
-                lock (_pendingLock)
+                if (_rnonce == null)
                 {
+                    // Auth reply seen but the RNonce not parsed yet — park in
+                    // arrival order; SetRNonce drains us once it is known.
                     _pendingPostAuth.Add(frame);
+                    return;
                 }
-                return;
+                DecryptAndDispatch(frame);
             }
-            DecryptAndDispatch(frame);
         }
 
         private void DecryptAndDispatch(Frame frame)
@@ -567,16 +569,17 @@ namespace Hbs.Core.Game
         /// decrypts and dispatches everything that piled up behind it.</summary>
         private void SetRNonce(byte[] serverRNonce)
         {
-            _rnonce = new NonceCounter(serverRNonce);
-            List<Frame> pending;
             lock (_pendingLock)
             {
-                pending = new List<Frame>(_pendingPostAuth);
+                // Publish and drain under the same gate used by live receive.
+                // Publishing first without the gate lets a later wire frame
+                // consume a parked frame's nonce before the drain reaches it.
+                _rnonce = new NonceCounter(serverRNonce);
+                foreach (Frame frame in _pendingPostAuth)
+                {
+                    DecryptAndDispatch(frame);
+                }
                 _pendingPostAuth.Clear();
-            }
-            foreach (Frame frame in pending)
-            {
-                DecryptAndDispatch(frame);
             }
         }
 
@@ -819,6 +822,12 @@ namespace Hbs.Core.Game
         private void CloseWaiters()
         {
             List<TaskCompletionSource<Frame>> all = new List<TaskCompletionSource<Frame>>();
+            // Keep receive -> waiter lock order; callbacks under the receive
+            // gate may complete waiters while a connection is closing.
+            lock (_pendingLock)
+            {
+                _pendingPostAuth.Clear();
+            }
             lock (_waiterLock)
             {
                 foreach (KeyValuePair<int, List<TaskCompletionSource<Frame>>> kv in _waiters)
@@ -827,7 +836,6 @@ namespace Hbs.Core.Game
                 }
                 _waiters.Clear();
                 _backlog.Clear();
-                _pendingPostAuth.Clear();
             }
             for (int i = 0; i < all.Count; i++)
             {

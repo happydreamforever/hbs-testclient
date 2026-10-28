@@ -332,6 +332,8 @@ namespace Hbs.Harness
                 GameCrypto.PublicBoxDecrypt(loginBox, GameCrypto.LoginNonce(fixedPub, serverPub), ServerKeys.PrivateKey, fixedPub),
                 HexDump.ToHex(loginPlain));
 
+            Check("roundtrip/auth-burst-receive-order", GameSessionOrderingTests.Verify());
+
             Report("roundtrip");
             return _failures.Count == 0 ? 0 : 1;
         }

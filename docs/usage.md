@@ -229,56 +229,76 @@ $H $DLL stress -n 10 --mode hold --hold 15      # expect hung=5 loggedIn=5
 Fields: Host / Port / **UserID / UserToken / Minor version** (same rules as
 §4.1 — `UserID 0` + empty token creates an account). Buttons:
 
-- **Connect (10100)** — opens the socket, sends the session request.
-- **Login (10101)** — runs the full FSM. Connect+Login is also one click away:
-  pressing Login while unconnected connects first. The Login row shows the
-  outcome and playerId; Burst shows the post-login message ids.
-- **KeepAlive (10108)** — one 10108, waits for 20108, reports.
-- **Visit home (14113)** — visits your own (or playerId 100000's) home, waits
+- **Connect TCP** — opens the TCP socket. It does not send 10100 yet.
+- **Log in** — sends the 10100 handshake and 10101 authentication. Pressing
+  Log in while disconnected connects first. Login result shows the outcome,
+  player ID and duration; Login burst shows the post-login message IDs.
+- **Send keepalive** — one 10108, waits for 20108, reports.
+- **Visit home** — visits the logged-in player's home, waits
   for 24113 and reports the decrypted size.
-- **Close** — shuts the session down.
+- **Disconnect** — shuts the session down.
 
 The Nonces row live-updates SNonce/RNonce prefixes and the crypto-failure
 count (**must stay 0**); Counters shows frames/bytes both ways.
+Only valid actions are enabled. Connection actions cannot overlap, and token
+display is masked until **Show token** is selected.
 
 ### WebAPI
 Base URL, username, password, then:
 
-- **Register** — POST /api/register; the returned playerId/passToken are kept,
+- **Register account** — POST /api/register; the returned playerId/passToken are kept,
   and the log reminds you the next *game* login from this IP will be paired
   to that account (IP pairing).
-- **Login** — POST /api/login; also seeds the pairing cache.
-- **Players** — GET /api/players page 1.
-- **Rate-limit probe** — 12 quick logins; the log says how many hit the 429
+- **Log in** — POST /api/login; also seeds the pairing cache.
+- **List players** — GET /api/players page 1.
+- **Run 12-login probe** — 12 quick logins; the log says how many hit the 429
   wall (expect ≥2: the limit is 10/min/IP).
 
-Each response is dumped (status, rate-limit flag, JSON) into the tab's output
-box.
+Each response shows HTTP status, duration and JSON in the response history.
+Use **Copy** or **Clear** above it. Password display is masked by default.
 
 ### Builder
 Pick a template (10100 / 10101 / 10108 / 14101 / 14102 / 14113 / Custom),
 edit any field (the Commands field takes one `<id>,<hexbody>` per line), ID
 and Version are editable too. The preview at the bottom re-encodes on every
-keystroke and shows payload/frame sizes plus the full payload hex — encode
+keystroke and shows payload/frame sizes plus a bounded hex preview. Choose
+payload or plaintext frame bytes with the preview selector. Encode
 errors appear inline instead of a hex dump. Sending:
 
-- **Send (auto SecretBox when logged in)** — the session's normal send path:
+- **Send message** — the session's normal send path:
   plaintext before login, SecretBoxed after. This is the "well-behaved" send.
-- **Send as raw bytes** — exactly the previewed frame bytes, untouched, one
+- **Send raw frame** — the complete encoded plaintext frame, untouched, one
   write. Use it to feed the drain-point discard, corrupt a frame on purpose,
   or replay anything.
-- **Send + wait for any reply (3 s)** — same as Send, then reports the first
+- **Send & wait 3 s** — same as Send, then reports the first
   common reply (20100/20101/20103/20104/20108/20171/24101/24113/24130/24166/
   24311/24351/24352/24353/24411) with its decrypted size.
 - **Reset fields** — restore the template defaults.
 
 Everything the session receives is logged to the shared log at the bottom.
+Invalid ID/version/field edits appear inline and disable sending until fixed.
+Each send captures the current encoded bytes before starting network work.
 
 ### Stress
-Two sub-tabs mirroring §4.2/§4.3 with the same fields, plus live status
-("game: running N attempted, M logged in, K hung…" / "web: … ok, X x 429").
-**Cancel** aborts the current run (in-flight sessions finish their current
-step). Summaries land in the output box, identical to the harness's.
+Two sub-tabs mirror §4.2/§4.3 with grouped settings, CSV file selection and
+separate **Run** / **Stop** controls. Each transport has its own cancellation
+source, so stopping a game run does not stop a web run, and later runs work.
+In-flight work may finish its current step before stopping.
+
+Run state and elapsed time update while running. Attempted, succeeded,
+failures, p95 latency and detailed summaries are **completed-run results**;
+the core engines do not publish live totals. Invalid inputs appear inline.
+Settings scroll independently from the resizable result area.
+
+### Shared activity log
+
+Drag the divider above the log to resize it. **Pause/Resume**, **Auto-scroll**,
+**Copy** and **Clear** control the display; Ctrl+L clears it. Logging is batched
+through a bounded queue so a traffic burst does not post a UI event per line.
+The toolbar shows queued and dropped display lines. Pausing does not pause
+network traffic; sufficiently long pauses or bursts can drop log lines.
+Completed summaries and CSV results come from the test engines, independently
+of the display log. See [UI guide](ui.md) for the Windows interaction checklist.
 
 ### Quirks
 The 16-entry field guide of verified server behaviours (framing, login

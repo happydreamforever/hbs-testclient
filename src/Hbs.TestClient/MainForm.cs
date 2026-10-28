@@ -1,178 +1,273 @@
 using System;
+using System.Collections.Concurrent;
 using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 using Hbs.Core.Game;
 
 namespace Hbs.TestClient
 {
-    /// <summary>A panel that wants the shared 500 ms UI tick (status refreshes).</summary>
-    internal interface IUiTick
-    {
-        void UiTick();
-    }
+    internal interface IUiTick { void UiTick(); }
 
     public class MainForm : Form
     {
-        private readonly TabControl _tabs = new TabControl { Dock = DockStyle.Fill };
+        private const int MaxPendingLines = 2000;
+        private readonly ConcurrentQueue<string> _pendingLog = new ConcurrentQueue<string>();
+        private readonly TabControl _tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(18, 8) };
         private readonly TextBox _log = new TextBox
         {
-            Dock = DockStyle.Bottom,
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Vertical,
-            Height = 150,
-            BackColor = Color.FromArgb(16, 16, 22),
-            ForeColor = Color.FromArgb(185, 220, 185),
-            Font = new Font(FontFamily.GenericMonospace, 8.5f)
+            Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
+            ScrollBars = ScrollBars.Both, WordWrap = false, Tag = "code"
         };
-        private readonly Timer _uiTimer = new Timer { Interval = 500 };
-
+        private readonly Label _connectionSummary = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight };
+        private readonly Label _logSummary = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Tag = "muted" };
+        private readonly CheckBox _autoScroll = new CheckBox { Text = "Auto-scroll", Checked = true, AutoSize = true, Anchor = AnchorStyles.Left };
+        private readonly Button _pause = new Button { Text = "Pause", AutoSize = true, MinimumSize = new Size(76, 30) };
+        private readonly System.Windows.Forms.Timer _uiTimer = new System.Windows.Forms.Timer { Interval = 250 };
         private readonly ConnectionPanel _connection;
         private readonly WebApiPanel _webApi;
         private readonly MessageBuilderPanel _builder;
         private readonly StressPanel _stress;
-        private readonly QuirksPanel _quirks;
+        private int _pendingCount;
+        private long _droppedLines;
+        private bool _logPaused;
+        private volatile bool _closing;
 
         public MainForm()
         {
-            Text = "HBS Test Client — Boom Beach private-server protocol & load tool";
-            Font = new Font("Segoe UI", 9f);
-            Size = new Size(1120, 780);
-            MinimumSize = new Size(940, 640);
+            Text = "HBS Test Client";
+            Font = new Font("Segoe UI", 9.5f);
+            AutoScaleDimensions = new SizeF(96f, 96f);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ClientSize = new Size(1220, 860);
+            MinimumSize = new Size(1040, 740);
             StartPosition = FormStartPosition.CenterScreen;
-
-            Action<string> log = LogLine;
-            _connection = new ConnectionPanel(log) { Dock = DockStyle.Fill };
-            _webApi = new WebApiPanel(log) { Dock = DockStyle.Fill };
-            _builder = new MessageBuilderPanel(log, delegate { return _connection.Session; }) { Dock = DockStyle.Fill };
-            _stress = new StressPanel(log) { Dock = DockStyle.Fill };
-            _quirks = new QuirksPanel(log) { Dock = DockStyle.Fill };
-
+            KeyPreview = true;
+            _connection = new ConnectionPanel(LogLine) { Dock = DockStyle.Fill };
+            _webApi = new WebApiPanel(LogLine) { Dock = DockStyle.Fill };
+            _builder = new MessageBuilderPanel(LogLine, delegate { return _connection.Session; }) { Dock = DockStyle.Fill };
+            _stress = new StressPanel(LogLine) { Dock = DockStyle.Fill };
             _tabs.TabPages.Add(MakeTab("Connection", _connection));
             _tabs.TabPages.Add(MakeTab("WebAPI", _webApi));
             _tabs.TabPages.Add(MakeTab("Builder", _builder));
             _tabs.TabPages.Add(MakeTab("Stress", _stress));
-            _tabs.TabPages.Add(MakeTab("Quirks", _quirks));
-
-            Controls.Add(_tabs);
-            Controls.Add(_log);
-
+            _tabs.TabPages.Add(MakeTab("Quirks", new QuirksPanel(LogLine) { Dock = DockStyle.Fill }));
+            TableLayoutPanel root = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1,
+                Padding = new Padding(16), Tag = "canvas"
+            };
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            root.Controls.Add(BuildHeader(), 0, 0);
+            SplitContainer split = new SplitContainer
+            {
+                Dock = DockStyle.Fill, Orientation = Orientation.Horizontal,
+                Size = new Size(1180, 730), SplitterWidth = 7,
+                Panel1MinSize = 300, Panel2MinSize = 100, SplitterDistance = 580
+            };
+            split.Panel1.Controls.Add(_tabs);
+            split.Panel2.Controls.Add(BuildLog());
+            root.Controls.Add(split, 0, 1);
+            Controls.Add(root);
+            UiTheme.Apply(this);
             _uiTimer.Tick += delegate
             {
-                UiTick(_connection);
-                UiTick(_webApi);
-                UiTick(_builder);
-                UiTick(_stress);
+                if (_closing) return;
+                _connection.UiTick();
+                _webApi.UiTick();
+                _builder.UiTick();
+                _stress.UiTick();
+                GameSession session = _connection.Session;
+                bool logged = session != null && session.State == SessionState.Logged;
+                _connectionSummary.Text = logged ? "Connected  ·  Player " + session.PlayerId :
+                    session == null ? "No active game session" : "Game session  ·  " + session.State;
+                _connectionSummary.ForeColor = logged ? UiTheme.Success : UiTheme.Muted;
+                DrainLog();
             };
             _uiTimer.Start();
-
-            FormClosing += delegate
+            Shown += delegate { FitWorkingArea(); };
+            FormClosing += delegate { Shutdown(); };
+            KeyDown += delegate(object sender, KeyEventArgs e)
             {
-                _uiTimer.Stop();
-                _connection.Shutdown();
-                _stress.Shutdown();
+                if (e.Control && e.KeyCode == Keys.L) { ClearLog(); e.SuppressKeyPress = true; }
             };
+            LogLine("Ready. Connect to a game server, use WebAPI, or configure a load test.");
+            LogLine("Connection and Builder share one session. Each tab includes a short usage guide.");
+        }
 
-            LogLine("HBS test client ready. Everything on these tabs talks to a Boom Beach");
-            LogLine("private server: game socket (TCP 9339, Supercell framing + NaCl crypto)");
-            LogLine("and WebAPI (HTTP 8088 JSON). See the Quirks tab for server behaviours");
-            LogLine("this tool knows about — and exploits.");
+        private Control BuildHeader()
+        {
+            TableLayoutPanel header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Tag = "canvas" };
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 65));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
+            header.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            header.Controls.Add(new Label { Text = "HBS  /  Test Client", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 20f, FontStyle.Bold), Tag = "canvas" }, 0, 0);
+            header.Controls.Add(new Label { Text = "Game protocol, WebAPI and load testing", AutoSize = true, Tag = "muted", Margin = new Padding(3, 4, 0, 0) }, 0, 1);
+            header.Controls.Add(_connectionSummary, 1, 0);
+            header.SetRowSpan(_connectionSummary, 2);
+            return header;
+        }
+
+        private Control BuildLog()
+        {
+            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            TableLayoutPanel toolbar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1 };
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int i = 0; i < 4; i++) toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            toolbar.Controls.Add(new Label { Text = "Activity log", AutoSize = true, Anchor = AnchorStyles.Left, Tag = "heading" }, 0, 0);
+            toolbar.Controls.Add(_logSummary, 1, 0);
+            toolbar.Controls.Add(_autoScroll, 2, 0);
+            toolbar.Controls.Add(_pause, 3, 0);
+            Button copy = new Button { Text = "Copy", AutoSize = true, MinimumSize = new Size(70, 30) };
+            Button clear = new Button { Text = "Clear", AutoSize = true, MinimumSize = new Size(70, 30) };
+            toolbar.Controls.Add(copy, 4, 0);
+            toolbar.Controls.Add(clear, 5, 0);
+            _pause.Click += delegate { _logPaused = !_logPaused; _pause.Text = _logPaused ? "Resume" : "Pause"; };
+            clear.Click += delegate { ClearLog(); };
+            copy.Click += delegate
+            {
+                if (_log.TextLength == 0) return;
+                try { Clipboard.SetText(_log.Text); }
+                catch (System.Runtime.InteropServices.ExternalException) { LogLine("Clipboard is busy. Try Copy again."); }
+            };
+            layout.Controls.Add(toolbar, 0, 0);
+            layout.Controls.Add(_log, 0, 1);
+            return layout;
         }
 
         private static TabPage MakeTab(string title, Control content)
         {
-            TabPage page = new TabPage(title);
-            Panel root = new Panel { Dock = DockStyle.Fill };
-            TextBox help = new TextBox
+            TabPage page = new TabPage(title) { Padding = new Padding(10) };
+            TableLayoutPanel root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.Controls.Add(new TextBox
             {
-                Dock = DockStyle.Top,
-                Multiline = true,
-                ReadOnly = true,
-                BorderStyle = BorderStyle.None,
-                BackColor = Color.FromArgb(26, 24, 14),
-                ForeColor = Color.FromArgb(235, 220, 160),
-                Font = new Font(FontFamily.GenericMonospace, 9f),
-                WordWrap = true,
-                ScrollBars = ScrollBars.Vertical,
-                TabStop = false,
-                Text = TabHelp(title),
-                Height = 78
-            };
-            // added last => docked first => the help strip sits above the panel
-            root.Controls.Add(content);
-            root.Controls.Add(help);
+                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None,
+                WordWrap = true, ScrollBars = ScrollBars.Vertical, TabStop = false,
+                Text = TabHelp(title), Tag = "help", Margin = new Padding(0, 0, 0, 10)
+            }, 0, 0);
+            root.Controls.Add(content, 0, 1);
             page.Controls.Add(root);
             return page;
         }
 
-        /// <summary>Per-tab usage note shown as a yellow strip at the top of each page.</summary>
         private static string TabHelp(string tab)
         {
             switch (tab)
             {
                 case "Connection":
-                    return "WHAT: step through a real game-socket login by hand (TCP 9339, Supercell framing + NaCl crypto). " +
-                        "HOW: press Connect (10100), then Login (10101), then optional KeepAlive (10108) / Visit home (14113) — each shows the decrypted reply. " +
-                        "UserID/UserToken/Minor version are editable: empty token = server CREATES a new account; wrong Minor version = version-gate rejection (boxed 20103). " +
-                        "The status strip shows the live session state and nonce counters.";
+                    return "WHAT: inspect a game-socket session on TCP 9339. HOW: Connect opens TCP; Log in performs the 10100 handshake and 10101 authentication. " +
+                        "Then send a keepalive or visit home. User ID 0 or an empty token creates a server account. Session details show counters, nonces and the login result.";
                 case "WebAPI":
-                    return "WHAT: the server's HTTP side (port 8088, JSON). " +
-                        "HOW: Register (POST /api/register) FIRST so a valid token exists, then Login (POST /api/login), then Players (GET /api/players). " +
-                        "The Rate-limit probe fires 12 rapid logins: the server allows 10 logins/min/IP, so shots 11-12 should draw 429 — that is the probe PASSING, not failing.";
+                    return "WHAT: test the HTTP API, normally port 8088. HOW: Register, Log in, then request Players. " +
+                        "The probe sends 12 rapid logins; HTTP 429 is an expected limiter response. WebAPI login may pair the next game connection from the same IP to that account.";
                 case "Builder":
-                    return "WHAT: craft any protocol message by hand. " +
-                        "HOW: pick a template (10100/10101/10108/14101/14102/14113/Custom), edit fields, watch the live hex preview update. " +
-                        "'Send' encrypts with the live session from the Connection tab (log in there first). 'Send as raw bytes' bypasses crypto — for framing probes (drain-point discard eats stray bytes). " +
-                        "'Send + wait' catches whatever reply arrives within 3 s. Read the Quirks tab first — it tells you what each probe should trigger.";
+                    return "WHAT: edit protocol templates and inspect the payload. HOW: choose a template, edit fields and review the hex preview. " +
+                        "Send uses the Connection session; Raw bypasses crypto. Send + wait observes a common reply for up to three seconds. Read Quirks before sending wire probes.";
                 case "Stress":
-                    return "WHAT: mass/stress load with the same engine as the CLI harness. " +
-                        "GAME side: Sessions (N) full crypto logins at a ramp rate with a Max-concurrent cap; Hold seconds / KeepAlive keep connections OPEN to fill the server pool. " +
-                        "WEB side: paced HTTP load against 8088; 429s are counted separately (limiter is 10 logins/min/IP). " +
-                        "Fixed credentials by default (no accounts created); tick 'Create an account per session' for a realistic mass-join. " +
-                        "'Hung' in the results = TCP accepted but never answered = server accept-pool (MaxOnlinePlayers+1) is FULL — that is your capacity ceiling, not a bug. " +
-                        "Every run exports a per-session CSV (path is shown in the log below).";
+                    return "WHAT: run game-socket or HTTP load tests. HOW: set target, session count and ramp/concurrency, then start a transport. " +
+                        "Fixed game credentials may replace the same player; account creation is opt-in. A silent handshake can indicate overload: inspect server logs. Results include latency; set a CSV path for per-session export.";
                 case "Quirks":
-                    return "WHAT: read-only field guide — every verified server behaviour this client exploits, each with the probe that reproduces it. " +
-                        "Covers framing (drain-point discard, 2048-byte SAEA buffer), login crypto (box nonces, +2-per-frame nonce stepping, encrypted 20103) and implementation oddities (verify_16 checks 15 of 16 MAC bytes). " +
-                        "Read before using Builder so you know what reaction to expect.";
-                default:
-                    return "";
+                    return "WHAT: reference for the server behavior this tool was built to probe. HOW: read framing, crypto and account notes before crafting messages or interpreting failures. " +
+                        "These notes describe the investigated implementation; compare with the server version you are testing.";
+                default: return string.Empty;
             }
         }
 
-        private static void UiTick(Control c)
-        {
-            IUiTick sink = c as IUiTick;
-            if (sink != null)
-            {
-                sink.UiTick();
-            }
-        }
-
-        /// <summary>Thread-safe: appends a timestamped line to the shared log, trimming old lines.</summary>
+        /// <summary>Bounded producer queue; background logs do not post a UI callback per line.</summary>
         public void LogLine(string line)
         {
-            if (string.IsNullOrEmpty(line))
+            if (_closing || string.IsNullOrEmpty(line)) return;
+            if (Interlocked.Increment(ref _pendingCount) > MaxPendingLines)
             {
+                Interlocked.Decrement(ref _pendingCount);
+                Interlocked.Increment(ref _droppedLines);
                 return;
             }
-            if (InvokeRequired)
+            if (line.Length > 12000) line = line.Substring(0, 12000) + " … [truncated]";
+            _pendingLog.Enqueue("[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] " + line);
+        }
+
+        private void DrainLog()
+        {
+            _logSummary.Text = (_logPaused ? "Paused  ·  " : string.Empty) + Volatile.Read(ref _pendingCount) +
+                " queued  ·  " + Interlocked.Read(ref _droppedLines) + " dropped";
+            if (_logPaused) return;
+            StringBuilder batch = new StringBuilder();
+            string line;
+            for (int i = 0; i < 100 && batch.Length < 24000 && _pendingLog.TryDequeue(out line); i++)
             {
-                try
-                {
-                    BeginInvoke((MethodInvoker)delegate { LogLine(line); });
-                }
-                catch (ObjectDisposedException)
-                {
-                }
-                return;
+                Interlocked.Decrement(ref _pendingCount);
+                batch.AppendLine(line);
             }
-            string stamp = DateTime.Now.ToString("HH:mm:ss.fff");
-            _log.AppendText("[" + stamp + "] " + line + Environment.NewLine);
-            if (_log.TextLength > 400000)
+            if (batch.Length == 0) return;
+            int selection = _log.SelectionStart;
+            int length = _log.SelectionLength;
+            bool preserveViewport = !_autoScroll.Checked && Environment.OSVersion.Platform == PlatformID.Win32NT;
+            int firstLine = preserveViewport ? SendMessage(_log.Handle, 0x00ce, IntPtr.Zero, IntPtr.Zero).ToInt32() : 0;
+            if (_log.TextLength > 180000)
             {
-                _log.Text = _log.Text.Substring(_log.TextLength - 200000);
+                int trim = _log.TextLength - 100000;
+                if (preserveViewport) firstLine = Math.Max(0, firstLine - _log.GetLineFromCharIndex(trim));
+                _log.Select(0, trim);
+                _log.SelectedText = string.Empty;
+                selection = Math.Max(0, selection - trim);
             }
+            _log.AppendText(batch.ToString());
+            _log.Select(_autoScroll.Checked ? _log.TextLength : selection,
+                _autoScroll.Checked ? 0 : Math.Min(length, _log.TextLength - selection));
+            if (_autoScroll.Checked) _log.ScrollToCaret();
+            else if (preserveViewport)
+            {
+                int current = SendMessage(_log.Handle, 0x00ce, IntPtr.Zero, IntPtr.Zero).ToInt32();
+                SendMessage(_log.Handle, 0x00b6, IntPtr.Zero, new IntPtr(firstLine - current));
+            }
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wParam, IntPtr lParam);
+
+        private void ClearLog()
+        {
+            string ignored;
+            while (_pendingLog.TryDequeue(out ignored)) Interlocked.Decrement(ref _pendingCount);
+            Interlocked.Exchange(ref _droppedLines, 0);
+            _log.Clear();
+        }
+
+        private void FitWorkingArea()
+        {
+            Rectangle area = Screen.FromControl(this).WorkingArea;
+            Size available = new Size(Math.Max(1, area.Width - 24), Math.Max(1, area.Height - 24));
+            MinimumSize = new Size(Math.Min(MinimumSize.Width, available.Width), Math.Min(MinimumSize.Height, available.Height));
+            Size = new Size(Math.Min(Width, available.Width), Math.Min(Height, available.Height));
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+        }
+
+        private void Shutdown()
+        {
+            if (_closing) return;
+            _closing = true;
+            _uiTimer.Stop();
+            _connection.Shutdown();
+            _stress.Shutdown();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { Shutdown(); _uiTimer.Dispose(); }
+            base.Dispose(disposing);
         }
     }
 }

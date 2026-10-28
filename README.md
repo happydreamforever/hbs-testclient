@@ -91,14 +91,20 @@ PublicBox routing to the encrypt direction, IP pairing, NewUser on
 Build on Windows with any .NET Framework 4.8 SDK/msbuild (or `dotnet build`
 with .NET 8 SDK installed) and run `src/Hbs.TestClient/bin/Release/net48/Hbs.TestClient.exe`:
 
-- **Connection** — full login FSM with live session/nonce/counter status.
+- **Connection** — grouped endpoint/account settings, state-aware actions,
+  masked token and live session/nonce/traffic status.
 - **WebAPI** — register/login (seeds the IP-pairing cache), players,
   a 12-shot rate-limit probe.
-- **Builder** — message templates with editable fields and live hex preview;
-  send auto-SecretBoxed, as raw bytes, or send-and-wait.
-- **Stress** — the harness's game/web load with the same counters.
+- **Builder** — message templates, inline validation and resizable payload/frame
+  preview; send auto-SecretBoxed, as raw bytes, or send-and-wait.
+- **Stress** — grouped game/web controls, independent stop/restart, completed-run
+  metrics and latency, detailed results and CSV file selection.
 - **Quirks** — the server behaviour field guide (what each probe is for).
 
-See `docs/windows-e2e.md` for the full real-server E2E walkthrough and
+The resizable activity log supports pause/resume, auto-scroll, copy and clear;
+bounded batching keeps display work under control during traffic bursts.
+
+See [docs/ui.md](docs/ui.md) for UI behavior and Windows checks,
+`docs/windows-e2e.md` for the full real-server E2E walkthrough and
 `docs/usage.md` for the detailed manual (every harness flag, mock flag, tab,
 CSV column and the troubleshooting table).
