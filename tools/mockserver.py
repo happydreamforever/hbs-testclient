@@ -19,8 +19,8 @@ Quirks faithfully reproduced (the things a test client exists to probe):
     (client->server SNonce, server->client RNonce), consumed for UNKNOWN ids
     and coalesced frames too
   - coalesced frames in one TCP write are decoded and answered per frame
-  - trailing partial frame bytes after a complete frame are DISCARDED
-    (Token.Reset path) — with --keep-partial they are buffered instead
+  - incomplete frame tails, including 1-6 header bytes, are retained until
+    completed by later reads (Device.Process / Token.KeepTail)
   - SAEA pool exhaustion: --pool N accepts connection N+1 but never answers
     (the client sees "Hung"); 0 = unlimited (the real server's pool is
     MaxOnlinePlayers + 1 = 201)
@@ -73,7 +73,7 @@ SERVER_PUBLIC_KEY = bytes([
 SERVER_VERSION = "30.125"
 
 # Post-login burst ids in Authentication.LogUser order.
-LOGIN_BURST = [24411, 24101, 24311, 24351, 24352, 20171, 24130, 24166, 24353]
+LOGIN_BURST = [24411, 24101, 24311, 24351, 24352, 24377, 20171, 24130, 24166, 24353]
 
 ID_SESSION_REQUEST = 10100
 ID_AUTHENTICATION = 10101
@@ -138,6 +138,12 @@ class Rd:
     def byte(self):
         return self._take(1)[0]
 
+    def boolean(self):
+        value = self.byte()
+        if value not in (0, 1):
+            raise ValueError("boolean byte must be 0 or 1 (got %d)" % value)
+        return value == 1
+
     def string(self):
         n = self.int32()
         if n == -1:
@@ -194,6 +200,7 @@ class GameSession:
             "recv_nonce_trace": [],   # SNonce after increment, one per decrypt
             "send_nonce_trace": [],   # RNonce after increment, one per encrypt
             "login": None,
+            "login_wire": None,
             "account_created": False,
             "ip_pairing_used": False,
             "crypto_failures": 0,
@@ -271,6 +278,7 @@ class GameSession:
         self.client_pk = client_pk
         self.snonce = plain[24:48]
         fields = self.parse_login_fields(plain[48:])
+        self.record["login_wire"] = dict(fields)
         self.record["login"] = fields
         self.record["frames_in"][-1]["decrypted_hex"] = plain.hex()
         self.phase = "logged"
@@ -300,7 +308,7 @@ class GameSession:
 
     def parse_login_fields(self, buf):
         r = Rd(buf)
-        return {
+        fields = {
             "user_id": r.int64(),
             "user_token": r.string(),
             "major_version": r.int32(),
@@ -310,16 +318,20 @@ class GameSession:
             "udid": r.string(),
             "open_udid": r.string(),
             "device_model": r.string(),
+            "mac_address": r.string(),       # unused, but still occupies the wire
             "region": r.string(),
             "advertising_guid": r.string(),
             "os_version": r.string(),
+            "android_device_id": r.string(),  # likewise unused by Authentication.Decode
         }
+        fields["remaining_bytes"] = len(buf) - r.pos
+        return fields
 
     def auth_box(self, payload):
-        # 20104/20103 wrap: RNonce(24) | serverPK(32) | body, boxed with
+        # 20104/20103 wrap: RNonce(24) | clientPK(32) | body, boxed with
         # nonce blake2b24(SNonce, clientPK, serverPK).
         nonce = hc.blake2b24(self.snonce, self.client_pk, SERVER_PUBLIC_KEY)
-        return hc.box(self.rnonce + SERVER_PUBLIC_KEY + payload, nonce,
+        return hc.box(self.rnonce + self.client_pk + payload, nonce,
                       SERVER_PRIVATE_KEY, self.client_pk)
 
     async def send_auth_ok(self, fields):
@@ -353,12 +365,19 @@ class GameSession:
             subtick = r.int32()
             checksum = r.int32()
             seed = r.int32()
-            r.byte()
+            try:
+                battle_ended = r.boolean()
+            except ValueError as error:
+                # HBS catches a Decode failure per message, leaving the session
+                # alive after consuming that frame's receive nonce.
+                self.record["frames_in"][-1]["decode_error"] = str(error)
+                return
             count = r.int32()
             commands_hex = plain[r.pos:].hex()
             rec = self.record["frames_in"][-1]
             rec["execute_commands"] = {
                 "subtick": subtick, "checksum": checksum, "seed": seed,
+                "battle_ended": battle_ended,
                 "count": count, "commands_hex": commands_hex}
             # The real server replies 24117 only when count==0 && IN_BATTLE &&
             # subtick%60 != 0. The mock is never in battle -> never replies.
@@ -387,15 +406,10 @@ class GameSession:
                 # Mirror Token/Device.Process: decode every complete frame.
                 frames, consumed = decode_frames(self.buffer, 0, len(self.buffer))
                 del self.buffer[:consumed]
-                decoded_any = len(frames) > 0
                 for msg_id, payload, version in frames:
                     await self.handle_frame(msg_id, payload, version)
-                # Drain-point semantics: 1-6 leftover bytes after a decoded
-                # frame hit Token.Reset (discarded) unless --keep-partial;
-                # an incomplete frame (< 7 bytes total, or header says more
-                # than buffered) returns early and keeps accumulating.
-                if not self.server.keep_partial and decoded_any and 0 < len(self.buffer) < 7:
-                    del self.buffer[:]
+                # Only complete frames were removed. Keep every partial tail,
+                # even after another complete frame, just like Token.KeepTail.
         except (ConnectionError, ValueError, OSError) as ex:
             if self.record["outcome"] == "open":
                 self.record["outcome"] = "error: %s" % ex
@@ -740,10 +754,68 @@ def selftest(vectors_path):
     if hc.x25519(SERVER_PRIVATE_KEY, (9).to_bytes(32, "little")) != SERVER_PUBLIC_KEY:
         failures.append("server-keypair/derivation")
 
+    # The fourth 14102 header field is a strict boolean, not an opaque byte.
+    if Rd(b"\x00").boolean() is not False or Rd(b"\x01").boolean() is not True:
+        failures.append("payload/execute-bool")
+    for invalid in (2, 127, 255):
+        try:
+            Rd(bytes([invalid])).boolean()
+            failures.append("payload/execute-invalid-bool-%d" % invalid)
+        except ValueError:
+            pass
+
+    # Include both ignored strings so no positional shift can hide behind an
+    # empty/default value. Full wire round trips are asserted by E2e.cs too.
+    login_strings = ["token-A", "hash-B", "udid-C", "open-D", "device-E",
+                     "mac-F", "region-G", "ad-H", "os-I", "android-J"]
+    login_payload = (w_long(1234567890123) + w_str(login_strings[0])
+                     + w_int(30) + w_int(17) + w_int(125)
+                     + b"".join(w_str(value) for value in login_strings[1:]))
+    parsed = GameSession.parse_login_fields(None, login_payload)
+    names = ["user_token", "master_hash", "udid", "open_udid", "device_model",
+             "mac_address", "region", "advertising_guid", "os_version", "android_device_id"]
+    if ([parsed[name] for name in names] != login_strings
+            or parsed["remaining_bytes"] != 0 or parsed["user_id"] != 1234567890123
+            or parsed["content_version"] != 17):
+        failures.append("payload/all-auth-fields")
+
+    # Drive the actual receive loop with deterministic chunks. Real TCP writes
+    # may coalesce, so an end-to-end two-write probe alone cannot prove that a
+    # 1-6 byte header tail survives after a preceding complete frame.
+    class ChunkReader:
+        def __init__(self, chunks):
+            self.chunks = list(chunks)
+
+        async def read(self, size):
+            return self.chunks.pop(0) if self.chunks else b""
+
+    class ProbeServer:
+        keep_partial = False  # Even the old flag must not enable tail loss.
+
+        def __init__(self):
+            self.state = self
+
+        def session_ended(self, record):
+            pass
+
+    class FrameProbe(GameSession):
+        async def handle_frame(self, msg_id, payload, version):
+            self.seen.append((msg_id, payload, version))
+
+    first = frame_bytes(ID_KEEP_ALIVE, b"first", 1)
+    second = frame_bytes(ID_GO_HOME, b"\x01", 2)
+    for split in range(1, 7):
+        probe = FrameProbe(ProbeServer(), ChunkReader([first + second[:split], second[split:]]),
+                           None, "isolated", split)
+        probe.seen = []
+        asyncio.run(probe.run())
+        if probe.seen != [(ID_KEEP_ALIVE, b"first", 1), (ID_GO_HOME, b"\x01", 2)]:
+            failures.append("framing/retain-%d-byte-header-tail" % split)
+
     if failures:
         print("FAIL: " + ", ".join(failures))
         return 1
-    print("mockserver selftest: PASS (%d x25519, secretbox, %d blake2b24, box roundtrip, server keypair)"
+    print("mockserver selftest: PASS (%d x25519, secretbox, %d blake2b24, box roundtrip, server keypair, payload layouts, partial-frame retention)"
           % (len(vectors["x25519"]), len(vectors["blake2b24"])))
     return 0
 
@@ -785,7 +857,8 @@ def main():
     parser.add_argument("--api", action="store_true", help="also run the WebAPI HTTP server")
     parser.add_argument("--api-port", type=int, default=8088)
     parser.add_argument("--pool", type=int, default=0, help="accept only N sessions with answers (Hung beyond); 0 = unlimited")
-    parser.add_argument("--keep-partial", action="store_true", help="buffer trailing partial frames instead of discarding")
+    parser.add_argument("--keep-partial", action="store_true", default=True,
+                        help="compatibility flag; incomplete frame tails are always retained")
     parser.add_argument("--report", default=None, help="write per-session JSON report to this path")
     parser.add_argument("--force-429", action="store_true", help="every /api/register and /api/login returns 429")
     parser.add_argument("--selftest", action="store_true", help="run crypto KATs against vectors.json and exit")

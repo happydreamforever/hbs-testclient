@@ -59,7 +59,7 @@ namespace Hbs.Core.Binary
 
         private void EnsureAvailable(int count)
         {
-            if (_position + count > _buffer.Length)
+            if (count < 0 || count > _buffer.Length - _position)
             {
                 throw new EndOfStreamException("Need " + count + " byte(s) at offset " + _position + ", only " + Remaining + " left.");
             }

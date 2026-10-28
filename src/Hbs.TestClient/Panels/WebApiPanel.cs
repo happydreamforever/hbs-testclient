@@ -33,74 +33,47 @@ namespace Hbs.TestClient
         {
             _log = log;
             DoubleBuffered = true;
-            AutoScroll = true;
-            AutoScrollMinSize = new Size(0, 400);
-            Padding = new Padding(12);
-
-            TableLayoutPanel layout = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4
-            };
+            AutoScroll = false;
+            Padding = new Padding(0);
+            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 370));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-
-            TableLayoutPanel form = new TableLayoutPanel
-            {
-                Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2,
-                Padding = new Padding(12), Margin = new Padding(0, 0, 0, 10)
-            };
-            form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            Label heading = Heading("Endpoint & account");
-            form.Controls.Add(heading, 0, 0);
-            form.SetColumnSpan(heading, 2);
+            TableLayoutPanel left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(8), Margin = new Padding(0, 0, 8, 0) };
+            left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int i = 0; i < 4; i++) left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            TableLayoutPanel form = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, Margin = new Padding(0) };
+            form.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            form.Controls.Add(Heading("Endpoint & account"), 0, 0);
             _baseUrl = new TextBox { Text = "http://127.0.0.1:8088", Dock = DockStyle.Fill };
-            Control url = Field("Base URL", _baseUrl);
-            form.Controls.Add(url, 0, 1);
-            form.SetColumnSpan(url, 2);
             _username = new TextBox { Text = "tester", Dock = DockStyle.Fill };
             _password = new TextBox { Text = "testpass", Dock = DockStyle.Fill, UseSystemPasswordChar = true };
+            form.Controls.Add(Field("Base URL", _baseUrl), 0, 1);
             form.Controls.Add(Field("Username", _username), 0, 2);
-            form.Controls.Add(Field("Password", _password), 1, 2);
-            _showPassword = new CheckBox { Text = "Show password", AutoSize = true, Margin = new Padding(6, 4, 6, 4) };
+            form.Controls.Add(Field("Password", _password), 0, 3);
+            _showPassword = new CheckBox { Text = "Show password", AutoSize = true, Margin = new Padding(4, 3, 4, 8) };
             _showPassword.CheckedChanged += delegate { _password.UseSystemPasswordChar = !_showPassword.Checked; };
-            form.Controls.Add(_showPassword, 1, 3);
-            _account = new Label
-            {
-                Text = "No account selected yet", AutoSize = true,
-                Dock = DockStyle.Fill, Tag = "muted", Margin = new Padding(6, 5, 6, 5)
-            };
-            form.Controls.Add(_account, 0, 3);
-            layout.Controls.Add(form, 0, 0);
-
-            FlowLayoutPanel actions = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill, AutoSize = true, WrapContents = true,
-                Margin = new Padding(0, 0, 0, 6), Padding = new Padding(0)
-            };
+            form.Controls.Add(_showPassword, 0, 4);
+            _account = new Label { Text = "No account selected yet", AutoSize = true, Dock = DockStyle.Fill, Tag = "muted", Margin = new Padding(4, 3, 4, 8) };
+            form.Controls.Add(_account, 0, 5);
+            left.Controls.Add(form, 0, 0);
+            TableLayoutPanel actions = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Margin = new Padding(0, 6, 0, 6) };
+            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             _register = ActionButton("Register account", "POST /api/register", delegate { Run(SafeRegister, "Registering account..."); });
             _loginBtn = ActionButton("Log in", "POST /api/login", delegate { Run(SafeLogin, "Logging in..."); });
             _loginBtn.Tag = "primary";
             _players = ActionButton("List players", "GET /api/players, page 1 (50 players)", delegate { Run(SafePlayers, "Loading players..."); });
-            _rateProbe = ActionButton("Run 12-login probe", "Send 12 sequential logins; HTTP 429 is an expected probe result.", delegate { Run(SafeRateProbe, "Starting rate-limit probe..."); });
-            actions.Controls.AddRange(new Control[] { _register, _loginBtn, _players, _rateProbe });
-            layout.Controls.Add(actions, 0, 1);
-
-            _status = new Label
-            {
-                Text = "Ready to send an HTTP request", AutoSize = true,
-                Dock = DockStyle.Fill, Margin = new Padding(4, 2, 4, 10), Tag = "muted"
-            };
-            layout.Controls.Add(_status, 0, 2);
-
-            TableLayoutPanel response = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2,
-                Margin = new Padding(0), Padding = new Padding(12)
-            };
+            _rateProbe = ActionButton("12-login probe", "Send 12 sequential logins; HTTP 429 is an expected probe result.", delegate { Run(SafeRateProbe, "Starting rate-limit probe..."); });
+            Button[] buttons = { _register, _loginBtn, _players, _rateProbe };
+            for (int i = 0; i < buttons.Length; i++) { buttons[i].Dock = DockStyle.Fill; actions.Controls.Add(buttons[i], i % 2, i / 2); }
+            left.Controls.Add(actions, 0, 1);
+            _status = new Label { Text = "Ready to send an HTTP request", AutoSize = true, Dock = DockStyle.Fill, MaximumSize = new Size(340, 0), Margin = new Padding(4, 4, 4, 8), Tag = "muted" };
+            left.Controls.Add(_status, 0, 2);
+            left.Controls.Add(new Label { Text = "WebAPI uses the URL's HTTP/HTTPS scheme. Game TCP/TLS settings are on Connection and Stress. A WebAPI login can pair the next game session from this IP.", AutoSize = true, MaximumSize = new Size(340, 0), Dock = DockStyle.Fill, Tag = "muted", Margin = new Padding(4, 8, 4, 4) }, 0, 3);
+            layout.Controls.Add(left, 0, 0);
+            TableLayoutPanel response = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0), Padding = new Padding(8) };
             response.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             response.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             response.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -110,15 +83,10 @@ namespace Hbs.TestClient
             tools.Controls.Add(ActionButton("Copy", "Copy all response text", delegate { CopyOutput(); }));
             tools.Controls.Add(ActionButton("Clear", "Clear the response history", delegate { _output.Clear(); }));
             response.Controls.Add(tools, 1, 0);
-            _output = new TextBox
-            {
-                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
-                ScrollBars = ScrollBars.Both, WordWrap = false, Tag = "code",
-                Margin = new Padding(0, 8, 0, 0)
-            };
+            _output = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Tag = "code", Margin = new Padding(0, 8, 0, 0) };
             response.Controls.Add(_output, 0, 1);
             response.SetColumnSpan(_output, 2);
-            layout.Controls.Add(response, 0, 3);
+            layout.Controls.Add(response, 1, 0);
             Controls.Add(layout);
             UiTheme.Apply(this);
         }

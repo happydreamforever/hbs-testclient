@@ -208,6 +208,8 @@ namespace Hbs.Harness
             byte[] after = nonce.ToArray();
             Check("nonce/ripple-carry", after[0] == 0x00 && after[1] == 0x01 && after[2] == 0x01);
 
+            ProtocolBoundaryTests.VerifyFraming(Check);
+
             Report("framing");
             return _failures.Count == 0 ? 0 : 1;
         }
@@ -333,6 +335,12 @@ namespace Hbs.Harness
                 HexDump.ToHex(loginPlain));
 
             Check("roundtrip/auth-burst-receive-order", GameSessionOrderingTests.Verify());
+
+            ProtocolBoundaryTests.VerifyAuthReplies(Check);
+
+            AuthCloseTests.Verify(Check);
+
+            TlsClientTests.Verify(Check);
 
             Report("roundtrip");
             return _failures.Count == 0 ? 0 : 1;

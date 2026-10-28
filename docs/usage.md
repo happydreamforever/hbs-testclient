@@ -89,6 +89,19 @@ e2e: PASS — C# client and Python mock agree on every decrypted byte and nonce
 `--quiet` (only failures), `--keep-report` (leave the mock's JSON report on
 disk instead of deleting it). Exit 0 = all assertions passed.
 
+To compare with the actual compiled HBS implementation as well as the mock:
+
+```sh
+$H $DLL server-contracts --assembly /path/to/HBS.exe
+```
+
+This loads the supplied server assembly and calls its real readers, writers
+and message decoders without starting HBS listeners or contacting MongoDB.
+Keep the server's dependency DLLs beside its assembly. The check covers the
+six built-in request schemas, integer/string/boolean/VInt encodings, selected
+actual server reply encoders and fragmented receive handling. Custom messages
+and arbitrary battle command bodies still require their specific schemas.
+
 ---
 ## 4. Harness reference
 
@@ -105,8 +118,9 @@ $H $DLL login --host 127.0.0.1 --port 9339 [--user ID] [--token T] [--minor 125]
 | `--minor` | `125` | version gate; anything else is rejected with 20103 code 8 |
 
 Output: the login outcome (`LoggedIn playerId=…` / `AuthFailed code=…`),
-the post-login burst ids (`24411,24101,24311,24351,24352,20171,24130,24166,24353`)
-and any crypto sync warnings. Exit 0 iff `LoggedIn`.
+the observed post-login burst IDs and any crypto sync warnings. Login
+requires decrypted OwnHomeData (24101); other event messages continue
+asynchronously, including sabotage cost 24377 and optional Trader 24111. Exit 0 iff `LoggedIn`.
 
 Useful forms:
 
@@ -153,7 +167,7 @@ latency: min=… avg=… p50=… p95=… max=… count=…
 
 | counter | healthy value | what it means when it rises |
 |---|---|---|
-| `loggedIn` | == attempted | full FSM incl. the 9-message burst |
+| `loggedIn` | == attempted | full FSM including decrypted OwnHomeData |
 | `authFailed` | 0 (with a real id) | version gate / server policy — check `--csv` detail column |
 | `hung` | 0 | **TCP accepted but never answered 10100 → the server's SAEA pool (MaxOnlinePlayers+1) is exhausted.** Expected in hold mode once the pool is gone; this is the pool-size oracle |
 | `cryptoFailed` | **always 0** | nonce desync — a nonzero value here is a real protocol bug |
@@ -187,7 +201,7 @@ and is a *clean* run. Exit 0 iff at least one request was attempted.
 |---|---|---|
 | `--oversized` | 10108 with a 2100-byte payload | accumulates TCP segments across its 2048-byte SAEA buffer and answers one 20108 |
 | `--coalesced` | two complete 10108 frames in a single TCP write | answers **two** 20108s; recv nonce advances +2 twice (any desync → `cryptoFailed`) |
-| trailing-partial (e2e + Builder tab) | one frame followed by 3 stray bytes in one write | eats the stray bytes — the drain-point discard |
+| valid fragmentation (e2e) | one valid encrypted 10108 split across two writes | retains the partial header/payload and answers once the frame is complete; TCP may coalesce the writes |
 
 ---
 ## 5. Mock server reference
@@ -202,15 +216,15 @@ python3 tools/mockserver.py [flags]
 | `--api` | off | also run the WebAPI server |
 | `--api-port` | 8088 | WebAPI port |
 | `--pool N` | 0 (unlimited) | answer only the first N sessions; accept but never answer beyond → reproduces **Hung** exactly |
-| `--keep-partial` | off | buffer trailing partial frames instead of discarding (the "fixed" behaviour — for A/B against the real server's drain-point discard) |
+| `--keep-partial` | on | compatibility flag; incomplete tails are always retained, matching current HBS |
 | `--report FILE` | none | per-session JSON report (what `e2e` asserts against) |
 | `--force-429` | off | every /api/register + /api/login returns 429 (limiter testing without waiting a minute) |
 | `--selftest` | | run the Python crypto KATs against vectors.json and exit |
 | `--vectors` | in-repo | path to vectors.json |
 | `--quiet` | | suppress per-frame logging |
 
-The mock implements the server's verified quirks **on purpose** — drain-point
-buffer discard, +2-LE nonces, boxed 20103, `verify_16`'s unchecked 16th MAC
+The mock implements the server's verified quirks **on purpose** — partial-frame
+tail retention, +2-LE nonces, boxed 20103, `verify_16`'s unchecked 16th MAC
 byte, PublicBox routing to the encrypt direction, IP pairing, NewUser on
 `UserID<=0`, the 10/min/IP limiter. It exists so the C# client can be proven
 against an independent implementation before touching the real server.
@@ -227,9 +241,13 @@ $H $DLL stress -n 10 --mode hold --hold 15      # expect hung=5 loggedIn=5
 
 ### Connection
 Fields: Host / Port / **UserID / UserToken / Minor version** (same rules as
-§4.1 — `UserID 0` + empty token creates an account). Buttons:
+§4.1 — `UserID 0` + empty token creates an account). Choose **Direct TCP**
+or **TLS**; **TLS settings** provides the certificate name and optional SHA256
+pin. Defaults switch between 9339 and 19339; custom ports are preserved.
+See [TLS guide](tls.md) for certificate validation and CLI TLS flags. Buttons:
 
-- **Connect TCP** — opens the TCP socket. It does not send 10100 yet.
+- **Connect** — opens the selected transport, including TLS
+  negotiation when selected. It does not send 10100 yet.
 - **Log in** — sends the 10100 handshake and 10101 authentication. Pressing
   Log in while disconnected connects first. Login result shows the outcome,
   player ID and duration; Login burst shows the post-login message IDs.
@@ -260,16 +278,20 @@ Use **Copy** or **Clear** above it. Password display is masked by default.
 ### Builder
 Pick a template (10100 / 10101 / 10108 / 14101 / 14102 / 14113 / Custom),
 edit any field (the Commands field takes one `<id>,<hexbody>` per line), ID
-and Version are editable too. The preview at the bottom re-encodes on every
+and Version are editable too. The preview on the right re-encodes on every
 keystroke and shows payload/frame sizes plus a bounded hex preview. Choose
 payload or plaintext frame bytes with the preview selector. Encode
 errors appear inline instead of a hex dump. Sending:
 
 - **Send message** — the session's normal send path:
   plaintext before login, SecretBoxed after. This is the "well-behaved" send.
+- **Authenticate** — shown for message 10101 on a fresh TCP session. The
+  preview contains inner login fields only; this action uses `LoginAsync` to
+  perform the handshake and add the required key/nonce/PublicBox wrapper.
+  Normal session/authentication sends are disabled after login; reconnect first.
 - **Send raw frame** — the complete encoded plaintext frame, untouched, one
-  write. Use it to feed the drain-point discard, corrupt a frame on purpose,
-  or replay anything.
+  write. This is an explicit malformed-packet probe: raw authentication fields
+  are unwrapped, and garbage trailers can poison the stream until reconnect.
 - **Send & wait 3 s** — same as Send, then reports the first
   common reply (20100/20101/20103/20104/20108/20171/24101/24113/24130/24166/
   24311/24351/24352/24353/24411) with its decrypted size.
@@ -288,11 +310,14 @@ In-flight work may finish its current step before stopping.
 Run state and elapsed time update while running. Attempted, succeeded,
 failures, p95 latency and detailed summaries are **completed-run results**;
 the core engines do not publish live totals. Invalid inputs appear inline.
-Settings scroll independently from the resizable result area.
+Settings on the left scroll independently from the result area on the right;
+the divider adjusts their widths. Game stress has its own Direct TCP/TLS
+selector and certificate settings. WebAPI transport follows its HTTP/HTTPS URL.
 
 ### Shared activity log
 
-Drag the divider above the log to resize it. **Pause/Resume**, **Auto-scroll**,
+The log starts collapsed; use **Show log / Hide log** to change its visibility.
+**Pause/Resume**, **Auto-scroll**,
 **Copy** and **Clear** control the display; Ctrl+L clears it. Logging is batched
 through a bounded queue so a traffic burst does not post a UI event per line.
 The toolbar shows queued and dropped display lines. Pausing does not pause
@@ -316,7 +341,7 @@ index,kind,outcome,connect_ms,request_ms,total_ms,bytes_in,bytes_out,status,deta
 12,web:login,RateLimited,0,44.71,44.71,69,0,429,429
 ```
 
-- `connect_ms` — TCP connect; `request_ms` — the login/request round-trip;
+- `connect_ms` — TCP connection plus TLS handshake when enabled; `request_ms` — the login/request round-trip;
   `total_ms` — the whole session.
 - `outcome` — `LoggedIn`, `AuthFailed`, `Hung`, `TimedOut`, `ConnectFailed`,
   `Exception` (game) / `Ok`, `RateLimited`, `TransportError`, `Http<status>`
@@ -331,7 +356,7 @@ index,kind,outcome,connect_ms,request_ms,total_ms,bytes_in,bytes_out,status,deta
 
 | symptom | diagnosis |
 |---|---|
-| `hung` in stress, connections succeed | SAEA pool exhausted — raise MaxOnlinePlayers, or lower `-n`/hold time. This is measurement, not a bug |
+| `hung` in stress, connections succeed | TCP was accepted but the handshake stayed silent. Check server pool/admission, queues and blocked work; lower offered load while diagnosing. This result alone cannot identify the bottleneck. |
 | `cryptoFailed > 0` | nonce desync. Reproduce with `--coalesced`, then `e2e` to see which side diverges (the mock's report shows the expected nonces) |
 | everything logs in with any password | that's the server: tokens aren't validated for positive ids (Quirks 13). Only /api/login checks passwords |
 | stress created hundreds of accounts | someone passed `--user 0`/`--create-accounts`. Defaults are safe; accounts must be cleaned server-side |
@@ -339,3 +364,42 @@ index,kind,outcome,connect_ms,request_ms,total_ms,bytes_in,bytes_out,status,deta
 | `20103 code=8` | version gate: send `--minor 125` (or fix the Minor version box) |
 | Builder preview says ENCODE ERROR | a field doesn't parse (int/bool/hex). The error names the offending value; Commands fields want `<id>,<hexbody>` per line |
 | e2e fails after a mock change | regenerate expectations: read the mock's `--report` JSON (keep it with `--keep-report`) — `e2e` prints the exact key that disagreed |
+
+## 9. Actual HBS codec comparison, 2026-10-28
+
+Compared with `HBS_src` branch `feat/mongodb-only-persistence`, commit
+`4103112a749b1dbbe698299625d052ef4d817b1a`. The server source was unchanged.
+
+The comparison corrected several assumptions that mock-only tests missed:
+
+- `14102` carries a strict boolean `BattleEnded`, followed by the command count.
+- `10101` requires its special key/nonce/PublicBox envelope. Builder now uses
+  `LoginAsync` for Authenticate; generic `SendFrame(10101, ...)` rejects misuse.
+- `20104` and boxed `20103` prefix `RNonce(24) + clientPK(32)`, then the body.
+  The auth-failure decoder also reads the final `RemainingTime` integer.
+- The mock now reads all 14 login fields, including the two unused strings,
+  and tests distinct Unicode values so field shifts cannot hide behind blanks.
+- Current HBS retains partial headers and payloads. The mock and valid
+  fragmentation checks now follow `Token.KeepTail`; garbage is not discarded.
+- Invalid frame sizes/IDs/versions are rejected before consuming a send nonce.
+  Login observers see an authenticated session before sending replies, and
+  burst collection waits for the received home-frame callback to finish.
+
+The Release build and C#/Python/mock checks pass. The optional
+`server-contracts` command passes **625 assertions against the actual HBS
+assembly**. An isolated exact net48 HBS process running under Mono 6.12 with
+its own MongoDB passed **20 end-to-end assertions**: version rejection, fresh
+and existing login, encrypted keepalive, fragmented handshake, `14102` with an
+independent READY notification, GoHome, VisitHome and WebAPI registration/login.
+All listeners and data belonged to private test fixtures.
+The actual WinForms client also passed **64 checks against that real HBS**
+under Mono/Xvfb, including Builder authentication, shared-session action
+ordering and zero MAC failures. These are protocol/interaction checks;
+native Windows rendering and DPI still require Windows verification.
+
+Coverage includes framing, valid scalar encodings, login crypto and the six
+built-in request schemas. `Custom` bodies and individual battle-command bodies
+need their own server decoder schemas. Home/base/replay responses are decrypted
+and delivered as raw payload bytes; their complete gameplay structures are not
+decoded by this test client. The server reader is also more permissive about
+some truncated inputs; the test client's bounds checks intentionally reject them.

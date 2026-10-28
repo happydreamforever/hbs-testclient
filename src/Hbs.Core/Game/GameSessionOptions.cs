@@ -6,6 +6,19 @@ namespace Hbs.Core.Game
 
         public int Port { get; set; }
 
+        /// <summary>Wrap the game TCP connection in TLS. Direct TCP is the default.</summary>
+        public bool UseTls { get; set; }
+
+        /// <summary>Certificate/SNI name; defaults to Host when not specified.</summary>
+        public string TlsServerName { get; set; }
+
+        /// <summary>Optional SHA256 of the complete DER certificate. A matching pin
+        /// permits private/self-signed trust, but the server name and certificate
+        /// validity dates must still match.</summary>
+        public string TlsCertificateSha256 { get; set; }
+
+        public int TlsHandshakeTimeoutMs { get; set; }
+
         // --- 10101 login fields (Authentication.Decode order) ---
         public long UserID { get; set; }
 
@@ -75,6 +88,8 @@ namespace Hbs.Core.Game
             {
                 Host = host,
                 Port = port,
+                UseTls = false,
+                TlsHandshakeTimeoutMs = 10000,
                 UserID = userId,
                 UserToken = userToken,
                 MajorVersion = 30,

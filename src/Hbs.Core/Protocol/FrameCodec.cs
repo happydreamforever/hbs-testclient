@@ -13,9 +13,12 @@ namespace Hbs.Core.Protocol
     public static class FrameCodec
     {
         public const int HeaderLength = 7;
+        public const int MaxPayloadLength = 0xFFFFFF;
 
         public static byte[] Encode(Frame frame)
         {
+            if (frame == null) throw new ArgumentNullException("frame");
+            ValidateHeader(frame.Id, frame.Payload.Length, frame.Version);
             ByteWriter w = new ByteWriter(HeaderLength + frame.Payload.Length);
             w.AddUShort((ushort)frame.Id);
             w.AddUInt24(frame.Payload.Length);
@@ -32,6 +35,7 @@ namespace Hbs.Core.Protocol
         /// <summary>Concatenates several frames into a single write (coalesced probe).</summary>
         public static byte[] EncodeAll(IList<Frame> frames)
         {
+            if (frames == null) throw new ArgumentNullException("frames");
             ByteWriter w = new ByteWriter(256);
             for (int i = 0; i < frames.Count; i++)
             {
@@ -47,6 +51,9 @@ namespace Hbs.Core.Protocol
         /// </summary>
         public static bool TryDecode(byte[] buffer, int offset, int count, out List<Frame> frames, out int consumed)
         {
+            if (buffer == null) throw new ArgumentNullException("buffer");
+            if (offset < 0 || offset > buffer.Length) throw new ArgumentOutOfRangeException("offset");
+            if (count < 0 || count > buffer.Length - offset) throw new ArgumentOutOfRangeException("count");
             frames = new List<Frame>();
             consumed = 0;
             int pos = offset;
@@ -60,10 +67,6 @@ namespace Hbs.Core.Protocol
                 int id = (buffer[pos] << 8) | buffer[pos + 1];
                 int length = (buffer[pos + 2] << 16) | (buffer[pos + 3] << 8) | buffer[pos + 4];
                 int version = (buffer[pos + 5] << 8) | buffer[pos + 6];
-                if (length < 0 || length > 0xFFFFFF)
-                {
-                    throw new FormatException("Frame length field out of range: " + length);
-                }
                 if (end - pos - HeaderLength < length)
                 {
                     break; // incomplete payload, wait for more bytes
@@ -75,6 +78,15 @@ namespace Hbs.Core.Protocol
             }
             consumed = pos - offset;
             return frames.Count > 0;
+        }
+
+        // Also used before session encryption so rejected frames cannot consume
+        // a nonce without putting the corresponding frame on the wire.
+        internal static void ValidateHeader(int id, int payloadLength, int version)
+        {
+            if (id < 0 || id > ushort.MaxValue) throw new ArgumentOutOfRangeException("id", "Frame ID must fit an unsigned 16-bit field.");
+            if (version < 0 || version > ushort.MaxValue) throw new ArgumentOutOfRangeException("version", "Frame version must fit an unsigned 16-bit field.");
+            if (payloadLength < 0 || payloadLength > MaxPayloadLength) throw new ArgumentOutOfRangeException("payloadLength", "Frame payload must fit an unsigned 24-bit length.");
         }
     }
 }

@@ -35,9 +35,9 @@ namespace Hbs.Core.Protocol
 
         /// <summary>
         /// The login fields only (exactly what Authentication.Decode reads inside the
-        /// boxed payload). The crypto wrapper — clientPK, 24 zero bytes, SNonce — is
-        /// added by GameSession; this template is for preview and for feeding
-        /// GameSessionOptions.
+        /// boxed payload). These bytes are not a complete 10101 wire payload.
+        /// GameSession.LoginAsync supplies the public-key/nonce/box wrapper;
+        /// the generic SendFrame path does not add that login wrapper.
         /// </summary>
         public static MessageTemplate CreateAuthentication()
         {
@@ -80,7 +80,7 @@ namespace Hbs.Core.Protocol
                 new MessageField("SubTick", FieldType.Int32, "0"),
                 new MessageField("Checksum", FieldType.Int32, "0"),
                 new MessageField("Seed", FieldType.Int32, "0"),
-                new MessageField("UnknownByte", FieldType.RawByte, "0"),
+                new MessageField("BattleEnded", FieldType.Bool, "false"),
                 new MessageField("CommandCount (auto)", FieldType.Commands, "")
             });
         }

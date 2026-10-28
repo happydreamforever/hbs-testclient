@@ -25,7 +25,7 @@ namespace Hbs.Harness
     ///   3. register/login over the WebAPI (pairing recorded, unique name),
     ///   4. full game login with a FIXED SNonce — IP pairing overrides UserID —
     ///      then keepalive, coalesced keepalives, oversized (2100B) keepalive,
-    ///      trailing-partial probe, 14102 ExecuteCommands, 14113 VisitHome,
+    ///      valid fragmented frame, 14102 ExecuteCommands, 14113 VisitHome,
     /// then stop the mock, read its report and assert every decrypted field,
     /// every nonce value and the reply sequence match what the C# side sent.
     /// </summary>
@@ -69,6 +69,24 @@ namespace Hbs.Harness
                 }
             }
             return copy;
+        }
+
+        private static GameSessionOptions PairedLoginOptions(int port)
+        {
+            // Every string is distinct, including the two fields HBS ignores.
+            // Non-ASCII values also exercise UTF-8 byte lengths on the wire.
+            GameSessionOptions options = GameSessionOptions.CreateDefault("127.0.0.1", port, 0, "wire-user-token");
+            options.ContentVersion = 17;
+            options.MasterHash = "master-hash-\u03bb";
+            options.UDID = "udid-\u4e2d";
+            options.OpenUDID = "open-udid-\u03b4";
+            options.DeviceModel = "device-model-\u0416";
+            options.MacAddress = "AA:BB:CC:DD:EE:71";
+            options.Region = "region-\u65e5";
+            options.AdvertisingGUID = "advertising-guid-73";
+            options.OSVersion = "os-version-74";
+            options.AndroidDeviceID = "android-device-\u2728";
+            return options;
         }
 
         public static async Task<int> RunAsync(string pythonExe, bool quiet, bool keepReport)
@@ -174,7 +192,7 @@ namespace Hbs.Harness
             {
                 fixedSNonce[i] = (byte)(0x30 + i);
             }
-            GameSessionOptions options = GameSessionOptions.CreateDefault("127.0.0.1", gamePort, 0, "");
+            GameSessionOptions options = PairedLoginOptions(gamePort);
             options.FixedSNonce = fixedSNonce;
             options.FixedPrivateKey = ClientPrivateKey();
             options.WaitForBurst = true;
@@ -219,17 +237,14 @@ namespace Hbs.Harness
             Frame ok4 = await session.WaitFrameAsync(MessageIds.KeepAliveOk, 5000);
             Check("game/oversized-2100 -> 20108", ok4 != null);
 
-            // ---- trailing-partial probe: keepalive + 3 stray bytes in ONE write.
-            // (Two writes could land as two segments, and stray bytes that arrive
-            // alone legitimately poison the buffer — real Device.Process keeps
-            // accumulating them.) The mock must answer the keepalive once and
-            // DISCARD the strays at the drain point.
-            session.SendFrameWithTrailer(MessageIds.KeepAlive, new byte[0], 1, new byte[] { 0x12, 0x34, 0x56 });
+            // ---- valid frame split after three header bytes. The server must
+            // retain this prefix and consume its nonce only once when complete.
+            session.SendFragmentedFrame(new Frame(MessageIds.KeepAlive, new byte[0], 1), 3);
             Frame ok5 = await session.WaitFrameAsync(MessageIds.KeepAliveOk, 4000);
-            Check("game/trailing-partial -> one 20108", ok5 != null);
+            Check("game/valid frame fragmented at byte 3 -> one 20108", ok5 != null);
             session.SendFrame(MessageIds.KeepAlive, new byte[0], 1);
             Frame ok6 = await session.WaitFrameAsync(MessageIds.KeepAliveOk, 4000);
-            Check("game/post-partial keepalive -> 20108", ok6 != null);
+            Check("game/post-fragment keepalive -> 20108", ok6 != null);
             Check("game/no crypto failures", cryptoFailures == 0 && session.CryptoFailures == 0);
 
             // ---- 14102 ExecuteCommands (mock reports, never replies outside battle)
@@ -237,7 +252,7 @@ namespace Hbs.Harness
             commands.AddInt(1);                       // subtick
             commands.AddInt(2);                       // checksum
             commands.AddInt(3);                       // seed
-            commands.AddByte(0);
+            commands.AddBool(true);                   // BattleEnded, strict 0/1 byte
             commands.AddInt(1);                       // count
             commands.AddInt(0);                       // command id 0
             commands.AddBytes(new byte[] { 0xDE, 0xAD, 0xBE, 0xEF });
@@ -321,7 +336,7 @@ namespace Hbs.Harness
         {
             List<object> framesOut = (List<object>)session["frames_out"];
             List<int> outIds = framesOut.Select(f => (int)MiniJson.GetLong((Dictionary<string, object>)f, "id")).ToList();
-            List<int> expectedOut = new List<int> { 20100, 20104, 24411, 24101, 24311, 24351, 24352, 20171, 24130, 24166, 24353,
+            List<int> expectedOut = new List<int> { 20100, 20104, 24411, 24101, 24311, 24351, 24352, 24377, 20171, 24130, 24166, 24353,
                 20108, 20108, 20108, 20108, 20108, 20108, 24113 };
             Check("report/paired reply sequence", IdsMatch(outIds, expectedOut), string.Join(",", outIds.ToArray()));
 
@@ -363,11 +378,28 @@ namespace Hbs.Harness
                 int major = fields.ReadInt32();
                 int content = fields.ReadInt32();
                 int minor = fields.ReadInt32();
-                fields.ReadString();  // MasterHash
-                string udid = fields.ReadString();
-                Check("report/10101 fields", sentUserId == 0 && sentToken == "" && major == 30 && minor == 125
-                    && udid == GameSessionOptions.CreateDefault("h", 1, 0, "").UDID,
+                GameSessionOptions expected = PairedLoginOptions(1);
+                Check("report/10101 numeric and token fields", sentUserId == expected.UserID && sentToken == expected.UserToken
+                    && major == expected.MajorVersion && content == expected.ContentVersion && minor == expected.MinorVersion,
                     "uid=" + sentUserId + " v=" + major + "." + minor);
+                string[] names = { "master_hash", "udid", "open_udid", "device_model", "mac_address", "region", "advertising_guid", "os_version", "android_device_id" };
+                string[] values = { expected.MasterHash, expected.UDID, expected.OpenUDID, expected.DeviceModel,
+                    expected.MacAddress, expected.Region, expected.AdvertisingGUID, expected.OSVersion, expected.AndroidDeviceID };
+                Dictionary<string, object> parsed = (Dictionary<string, object>)session["login_wire"];
+                for (int i = 0; i < names.Length; i++)
+                {
+                    string sent = fields.ReadString();
+                    Check("report/10101 wire " + names[i], sent == values[i], sent);
+                    Check("report/10101 mock " + names[i], MiniJson.GetString(parsed, names[i]) == values[i],
+                        MiniJson.GetString(parsed, names[i]));
+                }
+                Check("report/10101 all fields consumed", fields.Remaining == 0
+                    && MiniJson.GetLong(parsed, "remaining_bytes") == 0);
+                Check("report/10101 mock numeric fields", MiniJson.GetLong(parsed, "major_version") == expected.MajorVersion
+                    && MiniJson.GetLong(parsed, "minor_version") == expected.MinorVersion
+                    && MiniJson.GetLong(parsed, "content_version") == expected.ContentVersion
+                    && MiniJson.GetLong(parsed, "user_id") == expected.UserID);
+                Check("report/10101 mock wire token", MiniJson.GetString(parsed, "user_token") == expected.UserToken);
             }
 
             // nonce traces: first value = initial + 2, chain of +2 steps
@@ -380,7 +412,7 @@ namespace Hbs.Harness
 
             byte[] authRNonce = GameCrypto.Blake2B24(ClientPublicKey(), ServerKeys.PublicKey);
             List<object> sendTrace = (List<object>)session["send_nonce_trace"];
-            int expectedSendCount = 9 + 6 + 1; // burst + 6x20108 + 24113
+            int expectedSendCount = MessageIds.LoginBurst.Length + 6 + 1; // burst + 6x20108 + 24113
             Check("report/send trace count", sendTrace.Count == expectedSendCount, "count=" + sendTrace.Count);
             Check("report/send trace[0] = authRNonce+2",
                 sendTrace.Count > 0 && (string)sendTrace[0] == HexDump.ToHex(LeIncrement(authRNonce, 2)),
@@ -394,6 +426,7 @@ namespace Hbs.Harness
             Check("report/14102 subtick/checksum/seed", MiniJson.GetLong(exec, "subtick") == 1
                 && MiniJson.GetLong(exec, "checksum") == 2 && MiniJson.GetLong(exec, "seed") == 3);
             Check("report/14102 count", MiniJson.GetLong(exec, "count") == 1);
+            Check("report/14102 BattleEnded", Equals(exec["battle_ended"], true));
             Check("report/14102 commands hex", MiniJson.GetString(exec, "commands_hex") == "00000000deadbeef",
                 MiniJson.GetString(exec, "commands_hex"));
 

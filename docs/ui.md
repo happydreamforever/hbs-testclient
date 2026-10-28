@@ -17,10 +17,22 @@ regression that reproduced two MAC failures on the previous implementation.
 
 ## Using the dashboard
 
-- **Connection:** set the endpoint and credentials, then Connect TCP or Log in.
+The window starts maximized within the available desktop area. Builder and
+WebAPI place settings on the left and output on the right. Stress uses an
+adjustable divider between settings and results. Only the settings
+column scrolls when necessary. Each tab has a short summary and a **Help**
+button to expand its longer instructions.
+
+- **Connection:** choose **Direct TCP** or **TLS**, set the endpoint and
+  credentials, then Connect or Log in. **TLS settings** accepts an expected
+  certificate name and optional SHA256 certificate pin; see [TLS guide](tls.md).
+  Switching transports changes the default port between 9339 and 19339 while
+  preserving custom ports.
   Log in performs the handshake/authentication and connects first if needed.
   Status includes login outcome, duration, burst IDs, nonces and traffic.
   Keepalive and Visit home become available after login. Tokens are masked.
+  Session details scroll within their card on short windows or when Help/log
+  take more vertical space; the connection fields remain accessible.
 - **WebAPI:** endpoint/account fields stay together; actions show their running
   state and HTTP result. The response history has Copy and Clear controls.
   Passwords are masked until explicitly revealed.
@@ -28,6 +40,10 @@ regression that reproduced two MAC failures on the previous implementation.
   plaintext-frame preview. Invalid values appear inline. Reset restores the
   selected template's defaults. Sends use an encoded snapshot of the values
   displayed at the click, so later edits cannot alter an in-flight message.
+  For 10101 the preview contains inner fields; **Authenticate** performs the
+  complete handshake and boxed login on a fresh TCP connection. Session/login
+  controls share one busy state with the Connection tab. Raw send remains an
+  explicit unwrapped-packet probe.
 - **Stress:** configure Game socket and WebAPI independently. Settings scroll,
   and the divider adjusts space for results. Each run has its own Stop state
   and can be restarted. Elapsed time updates during a run; metrics and latency
@@ -35,8 +51,9 @@ regression that reproduced two MAC failures on the previous implementation.
   output path without starting a test; leave it empty to skip CSV export.
 - **Quirks:** the existing protocol reference remains available.
 
-The shared log has a draggable divider, Pause/Resume, Auto-scroll, Copy and
-Clear. Ctrl+L clears it. Background logs enter a queue capped at 2,000 lines;
+The shared log starts collapsed; **Show log** expands it and **Hide log**
+returns that space to the main panel. It has Pause/Resume, Auto-scroll, Copy
+and Clear. Ctrl+L clears it. Background logs enter a queue capped at 2,000 lines;
 individual diagnostics and retained text are bounded too. The UI drains
 batches every 250 ms. Queue overflow drops display lines and increments the
 visible dropped count. Pausing affects display only. Test summaries/CSV do
@@ -45,8 +62,8 @@ not rely on the log and remain the source of result totals.
 Actions read controls on the UI thread and move blocking network work to
 workers. Busy controls prevent overlapping actions within a panel. Closing
 stops refreshes and requests session/load-test shutdown; late UI updates are
-guarded against disposal. Stop remains cooperative: an in-flight connection
-or HTTP request can take until its existing timeout to finish.
+guarded against disposal. Game Stop closes active sessions, including pending
+TLS handshakes. Web Stop remains cooperative with in-flight HTTP timeouts.
 
 ## Build and run on Windows
 
@@ -64,15 +81,17 @@ the Windows control renderer and DPI behavior need Windows verification.
 
 1. Open each tab at the minimum window size, then maximize. Check scrolling,
    splitters, tab order and readable controls at 100%, 125% and 150% DPI.
-2. Connect to the local mock, log in, send a keepalive and visit home. Disconnect
-   and reconnect. Check button availability and the displayed player/burst IDs.
+2. Connect directly to the local mock or HBS, log in, send a keepalive and
+   visit home. Repeat against a TLS-enabled HBS using its certificate name
+   and pin or system trust. Confirm a wrong name/pin fails without fallback.
+   Disconnect and reconnect; check button availability and displayed player IDs.
 3. Enter invalid ports and IDs. Edit Builder ID/version to incomplete text,
    change a field, Reset, switch preview type and send. Errors must stay inline.
 4. Exercise WebAPI requests and the 12-login probe against the mock. Check
    password reveal, response Copy/Clear and HTTP 429 reporting.
 5. Run a small game and web test, stop just one, then restart it. Check elapsed
    state, completed totals, p95 and CSV. Try invalid numeric settings first.
-6. Resize/pause/resume/clear the log during a mock test. Overflow must show a
+6. Show/hide/pause/resume/clear the log during a mock test. Overflow must show a
    dropped-line count while completed engine results remain available.
 7. Close during a pending connect, HTTP request or stress run; no late UI update
    should crash the application.
@@ -88,15 +107,24 @@ Checked on 2026-10-28:
 | Check | Result |
 | --- | --- |
 | Release solution cross-build with .NET SDK 8.0.426 | Passed, zero warnings and errors. |
-| Harness `selftest all` | All four suites passed, including the receive-order regression. |
-| Python mock `--selftest` | Independent crypto checks passed. |
+| Harness `selftest all` | All four suites passed, including TLS certificate policy, transport lifetime, auth ordering and stress cancellation. |
+| Python mock `--selftest` | Independent crypto and payload checks passed. |
 | Harness `e2e --quiet` | Passed; decrypted bytes, nonce progression, HTTP and protocol probes agree. |
-| Actual WinForms under private Mono 6.12 + Xvfb | 54 checks passed, including real UI button requests to an isolated loopback mock. |
+| Actual compiled HBS readers, writers and decoders | 625 contract assertions passed without starting listeners or a database. |
+| WinForms under private Mono 6.12 + Xvfb | 53 layout, selector, certificate dialog, validation, independent Stop/restart and shutdown checks passed. |
+| Actual HBS net48/Mono + disposable MongoDB, both game transports | 21 direct and 23 TLS protocol checks passed. |
+| Actual WinForms actions against that HBS | 80 direct-mode and 80 TLS-mode checks passed, with zero crypto failures. |
 | Native Windows rendering and DPI | Requires the Windows interaction checklist above. |
 
-The GUI checks exercised login with the initial home burst and zero MAC
-failures, keepalive, visiting home, Builder send-and-wait, WebAPI register/login,
-input validation, template rebuilding, normal/minimum window layouts,
-independent Stop/restart and shutdown. The Stop/restart checks used controlled
-runner tasks; they do not measure live-server load capacity. All mock traffic
-was local, and the owned mock processes were stopped afterward.
+The UI checks include maximum/minimum window sizes, larger result panes,
+log visibility, invalid pins and closing during a real stalled TLS handshake.
+Synthetic runner tasks exercise independent Stop/restart and completed result
+rendering; they do not measure server capacity. Test certificates stay private
+to the fixtures and are never installed into the machine trust store.
+
+The real-server UI runs exercised Connect, encrypted login/OwnHomeData,
+Keepalive, Visit home, Builder send-and-wait, Builder authentication on a fresh
+connection, WebAPI register/login and disconnect in both transport modes. The
+final run rebuilt against the final auth-close guards and minimum-window
+viewport change. Isolated HBS and MongoDB processes exited cleanly, and the
+fixture's read-only legacy Saves were unchanged.

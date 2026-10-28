@@ -27,11 +27,13 @@ namespace Hbs.Core.Protocol
 
         /// <summary>Post-login burst, in the server's send order
         /// (Authentication.LogUser): AvatarStream, OwnHomeData, AllianceStream,
-        /// MegabaseEventInfo, Intel, MaintenanceInbound, OnlineProtection,
-        /// CoopMissionData, CoopMissionConfiguration.</summary>
+        /// MegabaseEventInfo, Intel, SabotageCost, MaintenanceInbound,
+        /// OnlineProtection, CoopMissionData, CoopMissionConfiguration.
+        /// Trader commands (24111) and other optional messages may be interleaved;
+        /// LoginAsync returns after OwnHomeData, not after this entire list.</summary>
         public static readonly int[] LoginBurst =
         {
-            24411, 24101, 24311, 24351, 24352, 20171, 24130, 24166, 24353
+            24411, 24101, 24311, 24351, 24352, 24377, 20171, 24130, 24166, 24353
         };
     }
 }

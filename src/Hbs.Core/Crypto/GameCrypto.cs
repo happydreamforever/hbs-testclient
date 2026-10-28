@@ -55,7 +55,11 @@ namespace Hbs.Core.Crypto
             return new PublicBox(senderPrivateKey, receiverPublicKey).Encrypt(plain, nonce);
         }
 
-        /// <summary>Unboxes MAC(16) ‖ ciphertext with (receiverSK, senderPK). Throws on MAC failure.</summary>
+        /// <summary>
+        /// Mirrors HBS PublicBox.Decrypt with (receiverSK, senderPK). The copied
+        /// server primitive uses the encryption operation to recover plaintext;
+        /// it does not verify the MAC. A successful return is not authentication.
+        /// </summary>
         public static byte[] PublicBoxDecrypt(byte[] boxed, byte[] nonce, byte[] receiverPrivateKey, byte[] senderPublicKey)
         {
             return new PublicBox(receiverPrivateKey, senderPublicKey).Decrypt(boxed, nonce);

@@ -26,6 +26,8 @@ namespace Hbs.Harness
                         return Selftest(args);
                     case "e2e":
                         return E2eAsync(args).GetAwaiter().GetResult();
+                    case "server-contracts":
+                        return ServerContractTests.Run(Arg(args, "--assembly", null));
                     case "login":
                         return LoginAsync(args).GetAwaiter().GetResult();
                     case "stress":
@@ -55,12 +57,19 @@ usage:
       Spawns tools/mockserver.py (independent Python crypto), performs the
       full login FSM + WebAPI + probes, and asserts the mock's decrypted
       report matches byte-for-byte. This is the core proof.
+  Hbs.Harness server-contracts --assembly PATH/TO/HBS.exe
+      Checks client bytes against actual HBS decoders/writers without starting
+      the game server or contacting a database.
   Hbs.Harness login --host H --port P [--user ID --token T] [--minor 125]
+                    [--tls --tls-name NAME --tls-pin SHA256 --tls-timeout 10000]
       One diagnostic login against a server; prints burst ids and nonces.
   Hbs.Harness stress --host H --port P [-n 200] [--ramp 25] [--concurrency 50]
                      [--mode login|hold|keepalive] [--hold 10] [--ka 3000]
                      [--csv FILE] [--create-accounts] [--oversized] [--coalesced]
+                     [--tls --tls-name NAME --tls-pin SHA256 --tls-timeout 10000]
       Game-socket load: N full login FSMs; Hung/429/crypto desyncs counted.
+      Direct TCP is the default. TLS uses normal certificate/name checks unless
+      an exact DER-certificate SHA256 pin is supplied; name checks still apply.
   Hbs.Harness webstress --url http://H:8088 [-n 50] [--workers 8]
                         [--endpoint login|register|players|player|alliances]
                         [--user NAME --pass PW] [--pace] [--csv FILE]
@@ -163,6 +172,7 @@ usage:
             string token = Arg(args, "--token", "");
             GameSessionOptions options = GameSessionOptions.CreateDefault(host, port, userId, token);
             options.MinorVersion = IntArg(args, "--minor", 125);
+            ApplyTlsOptions(args, options);
             GameSession session = new GameSession();
             session.Log += delegate(string line)
             {
@@ -172,17 +182,27 @@ usage:
             {
                 Console.WriteLine("  !! " + message);
             };
-            Console.WriteLine("login -> " + host + ":" + port + " userId=" + userId);
-            await session.ConnectAsync(options);
-            LoginResult result = await session.LoginAsync(options);
-            Console.WriteLine("outcome: " + result.Outcome
-                + (result.Success ? " playerId=" + result.PlayerId : " code=" + result.ErrorCode + " " + (result.Reason ?? result.Error)));
-            if (result.BurstIds != null)
+            try
             {
-                Console.WriteLine("burst: " + string.Join(",", result.BurstIds.ToArray()));
+                Console.WriteLine("login -> " + host + ":" + port + " userId=" + userId + " transport=" + (options.UseTls ? "TLS" : "direct TCP"));
+                await session.ConnectAsync(options);
+                Console.WriteLine("transport: " + session.TransportDescription);
+                LoginResult result = await session.LoginAsync(options);
+                Console.WriteLine("outcome: " + result.Outcome
+                    + (result.Success ? " playerId=" + result.PlayerId : " code=" + result.ErrorCode + " " + (result.Reason ?? result.Error)));
+                if (result.BurstIds != null)
+                    Console.WriteLine("burst: " + string.Join(",", result.BurstIds.ToArray()));
+                return result.Success ? 0 : 1;
             }
-            session.Close();
-            return result.Success ? 0 : 1;
+            finally { session.Close(); }
+        }
+
+        private static void ApplyTlsOptions(string[] args, GameSessionOptions options)
+        {
+            options.UseTls = HasFlag(args, "--tls");
+            options.TlsServerName = Arg(args, "--tls-name", Arg(args, "--tls-server-name", null));
+            options.TlsCertificateSha256 = Arg(args, "--tls-pin", Arg(args, "--tls-cert-sha256", null));
+            options.TlsHandshakeTimeoutMs = IntArg(args, "--tls-timeout", 10000);
         }
 
         // ---------------------------------------------------------------- stress
@@ -192,6 +212,12 @@ usage:
             string host = Arg(args, "--host", "127.0.0.1");
             int port = IntArg(args, "--port", 9339);
             GameStressOptions options = GameStressOptions.CreateDefault(host, port);
+            GameSessionOptions transport = GameSessionOptions.CreateDefault(host, port, 0, "");
+            ApplyTlsOptions(args, transport);
+            options.UseTls = transport.UseTls;
+            options.TlsServerName = transport.TlsServerName;
+            options.TlsCertificateSha256 = transport.TlsCertificateSha256;
+            options.TlsHandshakeTimeoutMs = transport.TlsHandshakeTimeoutMs;
             options.Sessions = IntArg(args, "-n", IntArg(args, "--sessions", 50));
             options.RampPerSecond = IntArg(args, "--ramp", 25);
             options.MaxConcurrent = IntArg(args, "--concurrency", Math.Max(8, options.Sessions));

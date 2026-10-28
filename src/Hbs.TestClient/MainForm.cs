@@ -33,6 +33,9 @@ namespace Hbs.TestClient
         private int _pendingCount;
         private long _droppedLines;
         private bool _logPaused;
+        private bool _logExpanded;
+        private RowStyle _logRow;
+        private readonly Button _toggleLog = new Button { Text = "Show log", AutoSize = true, MinimumSize = new Size(90, 28) };
         private volatile bool _closing;
 
         public MainForm()
@@ -42,12 +45,12 @@ namespace Hbs.TestClient
             AutoScaleDimensions = new SizeF(96f, 96f);
             AutoScaleMode = AutoScaleMode.Dpi;
             ClientSize = new Size(1220, 860);
-            MinimumSize = new Size(1040, 740);
+            MinimumSize = new Size(1000, 660);
             StartPosition = FormStartPosition.CenterScreen;
             KeyPreview = true;
             _connection = new ConnectionPanel(LogLine) { Dock = DockStyle.Fill };
             _webApi = new WebApiPanel(LogLine) { Dock = DockStyle.Fill };
-            _builder = new MessageBuilderPanel(LogLine, delegate { return _connection.Session; }) { Dock = DockStyle.Fill };
+            _builder = new MessageBuilderPanel(LogLine, delegate { return _connection.Session; }, _connection) { Dock = DockStyle.Fill };
             _stress = new StressPanel(LogLine) { Dock = DockStyle.Fill };
             _tabs.TabPages.Add(MakeTab("Connection", _connection));
             _tabs.TabPages.Add(MakeTab("WebAPI", _webApi));
@@ -56,22 +59,17 @@ namespace Hbs.TestClient
             _tabs.TabPages.Add(MakeTab("Quirks", new QuirksPanel(LogLine) { Dock = DockStyle.Fill }));
             TableLayoutPanel root = new TableLayoutPanel
             {
-                Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1,
-                Padding = new Padding(16), Tag = "canvas"
+                Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1,
+                Padding = new Padding(12), Tag = "canvas"
             };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             root.Controls.Add(BuildHeader(), 0, 0);
-            SplitContainer split = new SplitContainer
-            {
-                Dock = DockStyle.Fill, Orientation = Orientation.Horizontal,
-                Size = new Size(1180, 730), SplitterWidth = 7,
-                Panel1MinSize = 300, Panel2MinSize = 100, SplitterDistance = 580
-            };
-            split.Panel1.Controls.Add(_tabs);
-            split.Panel2.Controls.Add(BuildLog());
-            root.Controls.Add(split, 0, 1);
+            _logRow = new RowStyle(SizeType.Absolute, 38);
+            root.RowStyles.Add(_logRow);
+            root.Controls.Add(_tabs, 0, 1);
+            root.Controls.Add(BuildLog(), 0, 2);
             Controls.Add(root);
             UiTheme.Apply(this);
             _uiTimer.Tick += delegate
@@ -83,13 +81,13 @@ namespace Hbs.TestClient
                 _stress.UiTick();
                 GameSession session = _connection.Session;
                 bool logged = session != null && session.State == SessionState.Logged;
-                _connectionSummary.Text = logged ? "Connected  ·  Player " + session.PlayerId :
-                    session == null ? "No active game session" : "Game session  ·  " + session.State;
+                _connectionSummary.Text = logged ? session.TransportDescription + "  ·  Player " + session.PlayerId :
+                    session == null ? "No active game session" : session.TransportDescription + "  ·  " + session.State;
                 _connectionSummary.ForeColor = logged ? UiTheme.Success : UiTheme.Muted;
                 DrainLog();
             };
             _uiTimer.Start();
-            Shown += delegate { FitWorkingArea(); };
+            Shown += delegate { FitWorkingArea(); WindowState = FormWindowState.Maximized; };
             FormClosing += delegate { Shutdown(); };
             KeyDown += delegate(object sender, KeyEventArgs e)
             {
@@ -107,7 +105,7 @@ namespace Hbs.TestClient
             header.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
             header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             header.Controls.Add(new Label { Text = "HBS  /  Test Client", Dock = DockStyle.Fill, Font = new Font("Segoe UI", 20f, FontStyle.Bold), Tag = "canvas" }, 0, 0);
-            header.Controls.Add(new Label { Text = "Game protocol, WebAPI and load testing", AutoSize = true, Tag = "muted", Margin = new Padding(3, 4, 0, 0) }, 0, 1);
+            header.Controls.Add(new Label { Text = "Game protocol, WebAPI and load testing", AutoSize = true, Tag = "muted", Margin = new Padding(3, 0, 0, 0) }, 0, 1);
             header.Controls.Add(_connectionSummary, 1, 0);
             header.SetRowSpan(_connectionSummary, 2);
             return header;
@@ -115,14 +113,14 @@ namespace Hbs.TestClient
 
         private Control BuildLog()
         {
-            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            TableLayoutPanel toolbar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1 };
+            TableLayoutPanel toolbar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 7, RowCount = 1, Margin = new Padding(0) };
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int i = 0; i < 4; i++) toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            for (int i = 0; i < 5; i++) toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             toolbar.Controls.Add(new Label { Text = "Activity log", AutoSize = true, Anchor = AnchorStyles.Left, Tag = "heading" }, 0, 0);
             toolbar.Controls.Add(_logSummary, 1, 0);
             toolbar.Controls.Add(_autoScroll, 2, 0);
@@ -131,6 +129,15 @@ namespace Hbs.TestClient
             Button clear = new Button { Text = "Clear", AutoSize = true, MinimumSize = new Size(70, 30) };
             toolbar.Controls.Add(copy, 4, 0);
             toolbar.Controls.Add(clear, 5, 0);
+            toolbar.Controls.Add(_toggleLog, 6, 0);
+            _log.Visible = false;
+            _toggleLog.Click += delegate
+            {
+                _logExpanded = !_logExpanded;
+                _toggleLog.Text = _logExpanded ? "Hide log" : "Show log";
+                _logRow.Height = _logExpanded ? 190 : 38;
+                _log.Visible = _logExpanded;
+            };
             _pause.Click += delegate { _logPaused = !_logPaused; _pause.Text = _logPaused ? "Resume" : "Pause"; };
             clear.Click += delegate { ClearLog(); };
             copy.Click += delegate
@@ -146,18 +153,27 @@ namespace Hbs.TestClient
 
         private static TabPage MakeTab(string title, Control content)
         {
-            TabPage page = new TabPage(title) { Padding = new Padding(10) };
-            TableLayoutPanel root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            TabPage page = new TabPage(title) { Padding = new Padding(8) };
+            TableLayoutPanel root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            RowStyle helpRow = new RowStyle(SizeType.Absolute, 0);
+            root.RowStyles.Add(helpRow);
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.Controls.Add(new TextBox
-            {
-                Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None,
-                WordWrap = true, ScrollBars = ScrollBars.Vertical, TabStop = false,
-                Text = TabHelp(title), Tag = "help", Margin = new Padding(0, 0, 0, 10)
-            }, 0, 0);
-            root.Controls.Add(content, 0, 1);
+            TableLayoutPanel toolbar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            string helpText = TabHelp(title);
+            int sentence = helpText.IndexOf("HOW:", StringComparison.Ordinal);
+            string summary = sentence < 0 ? helpText : helpText.Substring(0, sentence);
+            toolbar.Controls.Add(new Label { Text = summary.Replace("WHAT: ", ""), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, Tag = "muted" }, 0, 0);
+            Button help = new Button { Text = "Help", AutoSize = true, Margin = new Padding(0), MinimumSize = new Size(64, 26) };
+            toolbar.Controls.Add(help, 1, 0);
+            TextBox guide = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, WordWrap = true, ScrollBars = ScrollBars.Vertical, TabStop = false, Text = helpText, Tag = "help", Visible = false, Margin = new Padding(0, 4, 0, 6) };
+            help.Click += delegate { guide.Visible = !guide.Visible; helpRow.Height = guide.Visible ? 76 : 0; help.Text = guide.Visible ? "Hide help" : "Help"; };
+            root.Controls.Add(toolbar, 0, 0);
+            root.Controls.Add(guide, 0, 1);
+            root.Controls.Add(content, 0, 2);
             page.Controls.Add(root);
             return page;
         }
@@ -167,14 +183,14 @@ namespace Hbs.TestClient
             switch (tab)
             {
                 case "Connection":
-                    return "WHAT: inspect a game-socket session on TCP 9339. HOW: Connect opens TCP; Log in performs the 10100 handshake and 10101 authentication. " +
+                    return "WHAT: inspect a game session over Direct TCP or TLS. HOW: Choose a transport and server port; Connect opens the transport; Log in performs the 10100 handshake and 10101 authentication. " +
                         "Then send a keepalive or visit home. User ID 0 or an empty token creates a server account. Session details show counters, nonces and the login result.";
                 case "WebAPI":
                     return "WHAT: test the HTTP API, normally port 8088. HOW: Register, Log in, then request Players. " +
                         "The probe sends 12 rapid logins; HTTP 429 is an expected limiter response. WebAPI login may pair the next game connection from the same IP to that account.";
                 case "Builder":
                     return "WHAT: edit protocol templates and inspect the payload. HOW: choose a template, edit fields and review the hex preview. " +
-                        "Send uses the Connection session; Raw bypasses crypto. Send + wait observes a common reply for up to three seconds. Read Quirks before sending wire probes.";
+                        "Send uses the Connection session; Raw bypasses game crypto while retaining TCP/TLS. Send + wait observes a common reply for up to three seconds. Read Quirks before sending wire probes.";
                 case "Stress":
                     return "WHAT: run game-socket or HTTP load tests. HOW: set target, session count and ramp/concurrency, then start a transport. " +
                         "Fixed game credentials may replace the same player; account creation is opt-in. A silent handshake can indicate overload: inspect server logs. Results include latency; set a CSV path for per-session export.";

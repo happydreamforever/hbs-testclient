@@ -25,6 +25,14 @@ namespace Hbs.Core.Stress
 
         public int Port { get; set; }
 
+        public bool UseTls { get; set; }
+
+        public string TlsServerName { get; set; }
+
+        public string TlsCertificateSha256 { get; set; }
+
+        public int TlsHandshakeTimeoutMs { get; set; }
+
         public int Sessions { get; set; }
 
         /// <summary>New sessions per second at start (0 = all at once).</summary>
@@ -62,6 +70,8 @@ namespace Hbs.Core.Stress
             {
                 Host = host,
                 Port = port,
+                UseTls = false,
+                TlsHandshakeTimeoutMs = 10000,
                 Sessions = 50,
                 RampPerSecond = 25,
                 MaxConcurrent = 50,
@@ -134,7 +144,7 @@ namespace Hbs.Core.Stress
             SemaphoreSlim gate = new SemaphoreSlim(o.MaxConcurrent);
             List<Task> tasks = new List<Task>(o.Sessions);
             Stopwatch clock = Stopwatch.StartNew();
-            log("game stress: " + o.Sessions + " sessions, mode=" + o.Mode + ", ramp=" + o.RampPerSecond + "/s, maxConcurrent=" + o.MaxConcurrent
+            log("game stress: " + o.Sessions + " sessions, transport=" + (o.UseTls ? "TLS" : "direct TCP") + ", mode=" + o.Mode + ", ramp=" + o.RampPerSecond + "/s, maxConcurrent=" + o.MaxConcurrent
                 + (o.CreateAccountPerSession ? " [WARN: each session creates a real account (UserID<=0)]" : "")
                 + (o.OversizedProbe ? " [oversized probe]" : "")
                 + (o.CoalescedProbe ? " [coalesced probe]" : ""));
@@ -148,21 +158,29 @@ namespace Hbs.Core.Stress
                 int startupDelayMs = o.RampPerSecond > 0 ? (int)((long)i * 1000 / o.RampPerSecond) : 0;
                 tasks.Add(Task.Run(async delegate
                 {
-                    if (startupDelayMs > 0)
-                    {
-                        await Task.Delay(startupDelayMs, ct).ContinueWith(delegate { });
-                    }
-                    await gate.WaitAsync(ct).ContinueWith(delegate { });
                     try
                     {
-                        if (!ct.IsCancellationRequested)
+                        if (startupDelayMs > 0)
                         {
-                            await RunOne(index, o, summary, log, ct);
+                            await Task.Delay(startupDelayMs, ct);
+                        }
+                        await gate.WaitAsync(ct);
+                        try
+                        {
+                            if (!ct.IsCancellationRequested)
+                            {
+                                await RunOne(index, o, summary, log, ct);
+                            }
+                        }
+                        finally
+                        {
+                            // Only a successful wait owns a permit.
+                            gate.Release();
                         }
                     }
-                    finally
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
-                        gate.Release();
+                        // Queued/ramping sessions were never attempted.
                     }
                 }));
             }
@@ -197,6 +215,10 @@ namespace Hbs.Core.Stress
             record.Kind = "game:" + o.Mode;
             Stopwatch total = Stopwatch.StartNew();
             GameSessionOptions options = GameSessionOptions.CreateDefault(o.Host, o.Port, o.UserId, o.UserToken);
+            options.UseTls = o.UseTls;
+            options.TlsServerName = o.TlsServerName;
+            options.TlsCertificateSha256 = o.TlsCertificateSha256;
+            options.TlsHandshakeTimeoutMs = o.TlsHandshakeTimeoutMs;
             options.WaitForBurst = o.WaitForBurst;
             if (o.CreateAccountPerSession)
             {
@@ -205,6 +227,9 @@ namespace Hbs.Core.Stress
                 options.UserToken = "";
             }
             GameSession session = new GameSession();
+            // Stop also aborts TCP/TLS setup, rather than waiting for its
+            // timeout while queued sessions have already been canceled.
+            CancellationTokenRegistration cancellation = ct.Register(session.Close);
             long loginStart = 0;
             try
             {
@@ -229,10 +254,6 @@ namespace Hbs.Core.Stress
                     record.TotalMs = total.ElapsedMilliseconds;
                     Interlocked.Increment(ref counters.TransportFailed);
                     Interlocked.Increment(ref counters.Failed);
-                    lock (summary.Records)
-                    {
-                        summary.Records.Add(record);
-                    }
                     return;
                 }
                 loginStart = Environment.TickCount;
@@ -286,6 +307,7 @@ namespace Hbs.Core.Stress
             }
             finally
             {
+                cancellation.Dispose();
                 session.Close();
                 record.BytesIn = session.BytesIn;
                 record.BytesOut = session.BytesOut;

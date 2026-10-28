@@ -39,6 +39,8 @@ namespace Hbs.Core.Game
 
         public string UpdateUrl { get; set; }
 
+        public int RemainingTime { get; set; }
+
         /// <summary>Message ids received after 20104 up to and including OwnHomeData (or whatever arrived).</summary>
         public List<int> BurstIds { get; set; }
 

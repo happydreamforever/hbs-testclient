@@ -20,7 +20,7 @@ namespace Hbs.TestClient
         internal static void Apply(Control root)
         {
             string role = root.Tag as string;
-            root.ForeColor = role == "muted" ? Muted : Ink;
+            root.ForeColor = role == "muted" ? Muted : role == "danger" ? Danger : Ink;
             if (root is Form || role == "canvas") root.BackColor = Background;
             else if (root is Panel || root is TabPage || root is GroupBox) root.BackColor = Surface;
             Button button = root as Button;

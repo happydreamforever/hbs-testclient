@@ -2,8 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Hbs.Core.Binary;
@@ -31,7 +35,9 @@ namespace Hbs.Core.Game
         private static readonly RandomNumberGenerator Rng = RandomNumberGenerator.Create();
 
         private TcpClient _client;
-        private NetworkStream _stream;
+        private Stream _stream;
+        private readonly object _connectionLock = new object();
+        private int _connectStarted;
         private readonly object _ioLock = new object();
         private readonly object _accumLock = new object();
         private readonly List<byte> _accum = new List<byte>(4096);
@@ -49,7 +55,7 @@ namespace Hbs.Core.Game
         private volatile bool _decryptPhase;
         private readonly CancellationTokenSource _disposeCts = new CancellationTokenSource();
         private int _disposed;
-        private SessionState _state;
+        private volatile SessionState _state;
         private long _bytesIn;
         private long _bytesOut;
 
@@ -129,36 +135,173 @@ namespace Hbs.Core.Game
             get { return _state == SessionState.Connected || _state == SessionState.SessionOk || _state == SessionState.Logged; }
         }
 
+        /// <summary>True only after a successful TLS handshake on the live transport.</summary>
+        public bool IsTls { get; private set; }
+
+        public string TransportDescription { get; private set; } = "Not connected";
+
         // ------------------------------------------------------------------ connect
 
         public async Task ConnectAsync(GameSessionOptions options)
         {
-            State = SessionState.Connecting;
-            TcpClient client = new TcpClient();
-            client.NoDelay = true;
+            if (options == null) throw new ArgumentNullException("options");
+            if (string.IsNullOrWhiteSpace(options.Host)) throw new ArgumentException("A game host is required.");
+            if (options.Port < 1 || options.Port > 65535) throw new ArgumentOutOfRangeException("options.Port");
+            if (!options.UseTls && (!string.IsNullOrWhiteSpace(options.TlsServerName)
+                || !string.IsNullOrWhiteSpace(options.TlsCertificateSha256)))
+                throw new ArgumentException("TLS settings require UseTls=true; direct TCP does not apply certificate settings.");
+            byte[] expectedPin = ParseCertificatePin(options.TlsCertificateSha256);
+            string serverName = string.IsNullOrWhiteSpace(options.TlsServerName) ? options.Host : options.TlsServerName.Trim();
+            if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException("GameSession");
+            if (Interlocked.CompareExchange(ref _connectStarted, 1, 0) != 0)
+                throw new InvalidOperationException("Create a new GameSession for each connection attempt.");
             try
             {
-                Task connectTask = client.ConnectAsync(options.Host, options.Port);
-                Task winner = await Task.WhenAny(connectTask, Task.Delay(Math.Max(1, options.ConnectTimeoutMs)));
-                if (winner != connectTask)
+                TcpClient client;
+                lock (_connectionLock)
                 {
-                    throw new TimeoutException("Connect to " + options.Host + ":" + options.Port + " timed out after " + options.ConnectTimeoutMs + " ms");
+                    ThrowIfClosed();
+                    _client = client = new TcpClient { NoDelay = true };
+                    TransportDescription = options.UseTls ? "TLS handshake pending" : "TCP connecting";
+                    PublishOpenState(SessionState.Connecting);
                 }
-                await connectTask; // propagate real connect exceptions
+                await WaitForConnectPhase(client.ConnectAsync(options.Host, options.Port),
+                    options.ConnectTimeoutMs, "TCP connection").ConfigureAwait(false);
+
+                Stream transport;
+                lock (_connectionLock)
+                {
+                    ThrowIfClosed();
+                    transport = client.GetStream();
+                    if (options.UseTls)
+                    {
+                        transport = new SslStream(transport, false, delegate(object sender, X509Certificate certificate,
+                            X509Chain chain, SslPolicyErrors errors)
+                        {
+                            return ValidateServerCertificate(certificate, errors, expectedPin);
+                        });
+                    }
+                    _stream = transport;
+                }
+                if (options.UseTls)
+                {
+                    SslStream secure = (SslStream)transport;
+                    // TLS 1.2 is supported by the net48/Mono client and the HBS
+                    // optional TLS listener. No plaintext retry is attempted.
+                    await WaitForConnectPhase(secure.AuthenticateAsClientAsync(serverName,
+                        new X509CertificateCollection(), SslProtocols.Tls12, true),
+                        options.TlsHandshakeTimeoutMs, "TLS handshake").ConfigureAwait(false);
+                    lock (_connectionLock)
+                    {
+                        ThrowIfClosed();
+                        IsTls = true;
+                        TransportDescription = "TLS 1.2 - " + serverName
+                            + (expectedPin == null ? " (system trust)" : " (SHA256 pin + name)");
+                    }
+                }
+                else
+                {
+                    lock (_connectionLock) { ThrowIfClosed(); TransportDescription = "Direct TCP"; }
+                }
+                lock (_connectionLock)
+                {
+                    ThrowIfClosed();
+                    PublishOpenState(SessionState.Connected);
+                }
+                // Never acquire the receive gate while holding the connection
+                // gate: frame callbacks may close their session in the opposite
+                // order. The same pump serves either selected transport.
+                Task pump = ReceiveLoop();
+                Volatile.Write(ref _pumpTask, pump);
             }
             catch
             {
-                client.Close();
-                State = SessionState.Closed;
+                Close();
                 throw;
             }
-            _client = client;
-            _stream = client.GetStream();
-            State = SessionState.Connected;
-            // The pump owns the session from here; failures surface via events/state.
-            Task pump = ReceiveLoop();
-            // Keep a reference so the task is not GC'd mid-flight (it completes on close).
-            Volatile.Write(ref _pumpTask, pump);
+        }
+
+        private void ThrowIfClosed()
+        {
+            if (Volatile.Read(ref _disposed) != 0 || _disposeCts.IsCancellationRequested)
+                throw new ObjectDisposedException("GameSession");
+        }
+
+        private void PublishOpenState(SessionState state)
+        {
+            lock (_connectionLock)
+            {
+                ThrowIfClosed();
+                State = state;
+                // Observers may call Close synchronously from StateChanged.
+                ThrowIfClosed();
+            }
+        }
+
+        private void PublishLoginFailure()
+        {
+            lock (_connectionLock)
+            {
+                // A received 20103 remains a useful terminal result after peer
+                // EOF, but must not replace an already closed session's state.
+                if (Volatile.Read(ref _disposed) == 0 && !_disposeCts.IsCancellationRequested)
+                    State = SessionState.LoginFailed;
+            }
+        }
+
+        private async Task WaitForConnectPhase(Task operation, int timeoutMs, string phase)
+        {
+            Task delay = Task.Delay(Math.Max(1, timeoutMs), _disposeCts.Token);
+            Task completed = await Task.WhenAny(operation, delay).ConfigureAwait(false);
+            if (completed != operation)
+            {
+                // Closing the transport aborts pending connect/auth IO. Observe
+                // its eventual exception rather than abandoning a faulted Task.
+                _ = operation.ContinueWith(task => { var ignored = task.Exception; },
+                    CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+                ThrowIfClosed();
+                throw new TimeoutException(phase + " timed out after " + Math.Max(1, timeoutMs) + " ms.");
+            }
+            await operation.ConfigureAwait(false);
+            ThrowIfClosed();
+        }
+
+        private static byte[] ParseCertificatePin(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            StringBuilder normalized = new StringBuilder();
+            foreach (char character in text)
+                if (!char.IsWhiteSpace(character) && character != ':' && character != '-') normalized.Append(character);
+            if (normalized.Length != 64) throw new ArgumentException("TLS certificate SHA256 must contain exactly 64 hexadecimal digits.");
+            byte[] pin = new byte[32];
+            for (int i = 0; i < pin.Length; i++)
+            {
+                byte value;
+                if (!byte.TryParse(normalized.ToString(i * 2, 2), System.Globalization.NumberStyles.HexNumber,
+                    System.Globalization.CultureInfo.InvariantCulture, out value))
+                    throw new ArgumentException("TLS certificate SHA256 contains a non-hexadecimal character.");
+                pin[i] = value;
+            }
+            return pin;
+        }
+
+        private static bool ValidateServerCertificate(X509Certificate certificate, SslPolicyErrors errors, byte[] expectedPin)
+        {
+            if (certificate == null || (errors & SslPolicyErrors.RemoteCertificateNotAvailable) != 0) return false;
+            if (expectedPin == null) return errors == SslPolicyErrors.None;
+            if ((errors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0) return false;
+            byte[] actual;
+            byte[] encoded = certificate.GetRawCertData();
+            using (X509Certificate2 leaf = new X509Certificate2(encoded))
+            {
+                DateTime now = DateTime.UtcNow;
+                if (now < leaf.NotBefore.ToUniversalTime() || now > leaf.NotAfter.ToUniversalTime()) return false;
+            }
+            using (SHA256 hash = SHA256.Create()) actual = hash.ComputeHash(encoded);
+            int mismatch = actual.Length ^ expectedPin.Length;
+            for (int i = 0; i < actual.Length && i < expectedPin.Length; i++) mismatch |= actual[i] ^ expectedPin[i];
+            return mismatch == 0;
         }
 
         private Task _pumpTask;
@@ -189,7 +332,7 @@ namespace Hbs.Core.Game
                         }
                         return result;
                     }
-                    State = SessionState.SessionOk;
+                    PublishOpenState(SessionState.SessionOk);
                     ParseHandshakeSuccess(handshake.Payload);
                     LogLine("<- 20100 HandshakeSuccess");
                 }
@@ -225,15 +368,21 @@ namespace Hbs.Core.Game
                 ByteWriter payload = new ByteWriter(32 + boxed.Length);
                 payload.AddBytes(_clientPublicKey);
                 payload.AddBytes(boxed);
-                SendFrame(MessageIds.Authentication, payload.ToArray(), 1);
-                State = SessionState.LoginSent;
+                byte[] authReplyNonce = GameCrypto.AuthReplyNonce(snonce, _clientPublicKey, ServerKeys.PublicKey);
+                PublishOpenState(SessionState.LoginSent);
+                // Register before writing: a valid terminal 20103 can be
+                // followed immediately by EOF, which closes pending waiters.
+                Task<Frame> authReply = WaitAnyFrameAsync(
+                    new[] { MessageIds.AuthenticationOk, MessageIds.AuthenticationFailed }, options.HandshakeTimeoutMs);
+                // Authentication has a dedicated PublicBox envelope, not the
+                // ordinary SendFrame SecretBox/plaintext policy.
+                SendRaw(FrameCodec.Encode(MessageIds.Authentication, payload.ToArray(), 1));
+                FramesSent++;
                 LogLine("-> 10101 Authentication (clientPK=" + HexShort(_clientPublicKey) + ", SNonce=" + HexShort(snonce) + ")");
 
                 // --- 20104 / 20103 (PublicBoxed with blake2b-24(SNonce ‖ clientPK ‖ serverPK),
                 //     per the server's Authentication_OK.Encrypt — NOT the 10101 login nonce) ---
-                byte[] authReplyNonce = GameCrypto.AuthReplyNonce(snonce, _clientPublicKey, ServerKeys.PublicKey);
-                Frame reply = await WaitAnyFrameAsync(
-                    new[] { MessageIds.AuthenticationOk, MessageIds.AuthenticationFailed }, options.HandshakeTimeoutMs);
+                Frame reply = await authReply;
                 if (reply == null)
                 {
                     return LoginResult.Fail(LoginOutcome.TimedOut, "No 20104/20103 within " + options.HandshakeTimeoutMs + " ms");
@@ -242,7 +391,7 @@ namespace Hbs.Core.Game
                 byte[] replyPlain = UnboxServerReply(reply, authReplyNonce);
                 if (reply.Id == MessageIds.AuthenticationFailed)
                 {
-                    State = SessionState.LoginFailed;
+                    PublishLoginFailure();
                     result.Outcome = LoginOutcome.AuthFailed;
                     ParseAuthFailed(replyPlain, result);
                     LogLine("<- 20103 AuthenticationFailed code=" + result.ErrorCode + (result.Reason != null ? " reason=" + result.Reason : ""));
@@ -264,17 +413,19 @@ namespace Hbs.Core.Game
                     }
                 };
                 FrameReceived += collector;
-                ParseAuthOk(replyPlain, result);
-                State = SessionState.Logged;
-                LogLine("<- 20104 AuthenticationOK playerId=" + result.PlayerId + " RNonce=" + _rnonce);
                 Frame ownHome;
                 try
                 {
+                    ParseAuthOk(replyPlain, result);
+                    LogLine("<- 20104 AuthenticationOK playerId=" + result.PlayerId + " RNonce=" + _rnonce);
                     ownHome = await WaitFrameAsync(MessageIds.OwnHomeData, options.WaitForBurst ? options.BurstTimeoutMs : 0);
                 }
                 finally
                 {
-                    FrameReceived -= collector;
+                    // Waiters complete before observers run. Do not remove the
+                    // collector until the receive gate finishes that callback,
+                    // or a successful 24101 wait can omit 24101 from BurstIds.
+                    lock (_pendingLock) { FrameReceived -= collector; }
                 }
                 if (ownHome == null)
                 {
@@ -286,9 +437,15 @@ namespace Hbs.Core.Game
                 {
                     LogLine("<- burst ids: " + string.Join(",", burst.ToArray()));
                 }
-                result.HandshakeMs = handshakeMs;
-                result.TotalMs = clock.ElapsedMilliseconds;
-                return result;
+                lock (_connectionLock)
+                {
+                    // A queued auth/burst continuation must not report success
+                    // after Stop, Close or peer EOF has released its transport.
+                    ThrowIfClosed();
+                    result.HandshakeMs = handshakeMs;
+                    result.TotalMs = clock.ElapsedMilliseconds;
+                    return result;
+                }
             }
             catch (TimeoutException tex)
             {
@@ -369,31 +526,41 @@ namespace Hbs.Core.Game
 
         private void ParseAuthOk(byte[] plain, LoginResult result)
         {
-            // RNonce(24) ‖ serverPK(32) ‖ payload
+            // RNonce(24) ‖ clientPK/session key(32) ‖ payload.
+            // Authentication_OK.Encrypt prefixes Device.Keys.PublicKey, not Key.PublicKey.
             if (plain.Length < 56)
             {
                 throw new InvalidDataException("20104 plaintext too short: " + plain.Length);
             }
             byte[] serverRNonce = new byte[24];
             Array.Copy(plain, 0, serverRNonce, 0, 24);
-            SetRNonce(serverRNonce);
             byte[] echoedPk = new byte[32];
             Array.Copy(plain, 24, echoedPk, 0, 32);
-            if (!BytesEqual(echoedPk, ServerKeys.PublicKey))
+            if (!BytesEqual(echoedPk, _clientPublicKey))
             {
-                LogLine("! 20104 embedded server key differs from the hardcoded key — flag this");
+                LogLine("! 20104 embedded session key differs from the client public key — flag this");
             }
             ByteReader r = new ByteReader(plain, 56);
             long id1 = r.ReadInt64();
             r.ReadInt64();
-            result.PlayerId = id1;
-            result.ServerToken = r.ReadString();
-            PlayerId = id1;
+            string serverToken = r.ReadString();
+            // Validate/read the reply before publishing a usable session. Draining
+            // parked frames invokes FrameReceived, whose consumers can immediately
+            // send: their reply must already use the post-login SecretBox phase.
+            lock (_connectionLock)
+            {
+                ThrowIfClosed();
+                result.PlayerId = id1;
+                result.ServerToken = serverToken;
+                PlayerId = id1;
+                PublishOpenState(SessionState.Logged);
+            }
+            SetRNonce(serverRNonce);
         }
 
         private static void ParseAuthFailed(byte[] plain, LoginResult result)
         {
-            // RNonce(24) ‖ serverPK(32) prefix, then the 20103 body — same as 20104.
+            // RNonce(24) ‖ clientPK/session key(32), then the 20103 body — same as 20104.
             if (plain.Length < 56)
             {
                 throw new InvalidDataException("20103 plaintext too short: " + plain.Length);
@@ -405,6 +572,7 @@ namespace Hbs.Core.Game
             result.ContentUrl = r.ReadString();
             result.UpdateUrl = r.ReadString();
             result.Reason = r.ReadString();
+            result.RemainingTime = r.ReadInt32();
         }
 
         internal static byte[] EncodeSessionRequest(GameSessionOptions o)
@@ -496,10 +664,7 @@ namespace Hbs.Core.Game
                 }
             }
             CloseWaiters();
-            if (_state != SessionState.LoginFailed)
-            {
-                State = SessionState.Closed;
-            }
+            CloseTransport(true);
         }
 
         private void DispatchFrame(Frame frame)
@@ -587,11 +752,16 @@ namespace Hbs.Core.Game
 
         public void SendFrame(int id, byte[] payload, int version)
         {
+            if (id == MessageIds.Authentication)
+                throw new InvalidOperationException("Use LoginAsync to send the PublicBox authentication handshake.");
+            if (id == MessageIds.SessionRequest && _state == SessionState.Logged)
+                throw new InvalidOperationException("Start a new game session before sending a SessionRequest after login.");
             if (_state == SessionState.Logged)
             {
                 byte[] wire;
                 lock (_ioLock)
                 {
+                    ValidateSendFrame(id, payload, version, true);
                     _snonce.Increment();
                     byte[] inner = GameCrypto.SecretBoxEncrypt(payload, _snonce.ToArray(), _clientPublicKey);
                     wire = FrameCodec.Encode(id, inner, version);
@@ -604,6 +774,7 @@ namespace Hbs.Core.Game
             {
                 lock (_ioLock)
                 {
+                    ValidateSendFrame(id, payload, version, false);
                     WriteWireLocked(FrameCodec.Encode(id, payload, version));
                 }
                 FramesSent++;
@@ -611,14 +782,17 @@ namespace Hbs.Core.Game
             }
         }
 
-        /// <summary>One TCP write: a normal SecretBoxed frame followed by stray
-        /// trailing bytes — the trailing-partial probe, guaranteed to land in a
-        /// single segment like a real client's oversized payload would.</summary>
+        /// <summary>Malformed-stream probe: appends a raw trailer to a SecretBoxed
+        /// frame. Arbitrary bytes are retained by current HBS and can poison the
+        /// next header. Use SendFragmentedFrame for a valid split frame instead.
+        /// One write does not guarantee a single TCP segment.</summary>
         public void SendFrameWithTrailer(int id, byte[] payload, int version, byte[] trailer)
         {
             byte[] wire;
             lock (_ioLock)
             {
+                if (trailer == null) throw new ArgumentNullException("trailer");
+                ValidateSendFrame(id, payload, version, true);
                 _snonce.Increment();
                 byte[] inner = GameCrypto.SecretBoxEncrypt(payload, _snonce.ToArray(), _clientPublicKey);
                 byte[] frameWire = FrameCodec.Encode(id, inner, version);
@@ -637,6 +811,11 @@ namespace Hbs.Core.Game
             byte[] both;
             lock (_ioLock)
             {
+                if (a == null) throw new ArgumentNullException("a");
+                if (b == null) throw new ArgumentNullException("b");
+                bool encrypted = _state == SessionState.Logged;
+                ValidateSendFrame(a.Id, a.Payload, a.Version, encrypted);
+                ValidateSendFrame(b.Id, b.Payload, b.Version, encrypted);
                 byte[] wireA = FrameCodec.Encode(ApplySendCrypto(a));
                 byte[] wireB = FrameCodec.Encode(ApplySendCrypto(b));
                 both = new byte[wireA.Length + wireB.Length];
@@ -646,6 +825,27 @@ namespace Hbs.Core.Game
             }
             FramesSent += 2;
             LogLine("-> " + a.Id + " + " + b.Id + " coalesced in one write");
+        }
+
+        /// <summary>Sends one valid encoded frame using two ordered TCP writes.
+        /// TCP may coalesce the writes at the receiver; this does not guarantee
+        /// a particular segmentation. The frame consumes one nonce, not two.</summary>
+        public void SendFragmentedFrame(Frame frame, int firstWriteBytes)
+        {
+            if (frame == null) throw new ArgumentNullException("frame");
+            lock (_ioLock)
+            {
+                bool encrypted = _state == SessionState.Logged;
+                ValidateSendFrame(frame.Id, frame.Payload, frame.Version, encrypted);
+                int wireLength = FrameCodec.HeaderLength + frame.Payload.Length + (encrypted ? 16 : 0);
+                if (firstWriteBytes <= 0 || firstWriteBytes >= wireLength)
+                    throw new ArgumentOutOfRangeException("firstWriteBytes", "Split must leave bytes in both writes.");
+                byte[] wire = FrameCodec.Encode(ApplySendCrypto(frame));
+                WriteWireLocked(wire, 0, firstWriteBytes);
+                WriteWireLocked(wire, firstWriteBytes, wire.Length - firstWriteBytes);
+            }
+            FramesSent++;
+            LogLine("-> " + frame.Id + " split after " + firstWriteBytes + "B across two writes");
         }
 
         private Frame ApplySendCrypto(Frame frame)
@@ -659,8 +859,8 @@ namespace Hbs.Core.Game
             return new Frame(frame.Id, inner, frame.Version);
         }
 
-        /// <summary>Raw bytes appended after the next frame — the trailing-partial
-        /// probe: 1-6 stray bytes after a complete frame hit Token.Reset.</summary>
+        /// <summary>Sends raw wire bytes without framing or nonce changes. Use
+        /// to finish a deliberately split frame; current HBS retains its tail.</summary>
         public void SendRaw(byte[] bytes)
         {
             lock (_ioLock)
@@ -670,16 +870,31 @@ namespace Hbs.Core.Game
             LogLine("-> " + bytes.Length + "B raw");
         }
 
+        private static void ValidateSendFrame(int id, byte[] payload, int version, bool encrypted)
+        {
+            if (payload == null) throw new ArgumentNullException("payload");
+            int overhead = encrypted ? 16 : 0;
+            if (payload.Length > FrameCodec.MaxPayloadLength - overhead)
+                throw new ArgumentOutOfRangeException("payload", "Payload plus encryption tag exceeds the 24-bit frame length.");
+            FrameCodec.ValidateHeader(id, payload.Length + overhead, version);
+        }
+
         /// <summary>Caller must hold _ioLock.</summary>
         private void WriteWireLocked(byte[] wire)
+        {
+            WriteWireLocked(wire, 0, wire.Length);
+        }
+
+        /// <summary>Caller must hold _ioLock; used by the split-frame probe.</summary>
+        private void WriteWireLocked(byte[] wire, int offset, int count)
         {
             if (_stream == null)
             {
                 throw new InvalidOperationException("Not connected.");
             }
-            _stream.Write(wire, 0, wire.Length);
+            _stream.Write(wire, offset, count);
             _stream.Flush();
-            Interlocked.Add(ref _bytesOut, wire.Length);
+            Interlocked.Add(ref _bytesOut, count);
         }
 
         // ------------------------------------------------------------------ waiters
@@ -847,16 +1062,35 @@ namespace Hbs.Core.Game
 
         public void Close()
         {
+            CloseTransport(false);
+        }
+
+        private void CloseTransport(bool preserveLoginFailure)
+        {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
             {
-                return; // idempotent
+                if (!preserveLoginFailure) State = SessionState.Closed;
+                return; // transport cleanup is idempotent
             }
             _disposeCts.Cancel();
+            Stream stream;
+            TcpClient client;
+            lock (_connectionLock)
+            {
+                stream = _stream;
+                client = _client;
+                _stream = null;
+                _client = null;
+                IsTls = false;
+                TransportDescription = "Disconnected";
+            }
             try
             {
-                if (_stream != null)
+                // Abort socket IO before disposing SslStream so Close also
+                // interrupts an in-progress handshake or blocked read/write.
+                if (client != null)
                 {
-                    _stream.Close();
+                    client.Close();
                 }
             }
             catch (Exception)
@@ -864,15 +1098,16 @@ namespace Hbs.Core.Game
             }
             try
             {
-                if (_client != null)
+                if (stream != null)
                 {
-                    _client.Close();
+                    stream.Close();
                 }
             }
             catch (Exception)
             {
             }
-            State = SessionState.Closed;
+            if (!preserveLoginFailure || _state != SessionState.LoginFailed)
+                State = SessionState.Closed;
         }
 
         public void Dispose()

@@ -19,7 +19,11 @@ namespace Hbs.TestClient
         private readonly Label _resultTitle = new Label { Text = "Game results", AutoSize = true, Tag = "heading" };
         private readonly Label _resultDetail = new Label { AutoSize = true, Dock = DockStyle.Fill, Tag = "muted" };
         private TextBox _host, _port, _sessions, _ramp, _concurrency, _hold, _ka, _user, _token, _gameCsv;
-        private ComboBox _mode;
+        private ComboBox _mode, _gameTransport;
+        private readonly TlsUiSettings _tlsSettings = new TlsUiSettings();
+        private Button _tlsButton;
+        private Label _tlsSummary;
+        private string _gameTransportName = "Direct TCP";
         private CheckBox _createAccounts, _oversized, _coalesced;
         private TextBox _url, _requests, _workers, _webUser, _webPass, _webCsv;
         private ComboBox _endpoint;
@@ -41,14 +45,14 @@ namespace Hbs.TestClient
         {
             _log = log;
             DoubleBuffered = true;
-            AutoScroll = true;
-            Padding = new Padding(12);
+            AutoScroll = false;
+            Padding = new Padding(0);
             Tag = "canvas";
             SplitContainer split = new SplitContainer
             {
-                Dock = DockStyle.Top, Orientation = Orientation.Horizontal,
-                Size = new Size(880, 540), Panel1MinSize = 170, Panel2MinSize = 220,
-                SplitterDistance = 300, SplitterWidth = 7, FixedPanel = FixedPanel.Panel2
+                Dock = DockStyle.Fill, Orientation = Orientation.Vertical,
+                Size = new Size(1140, 650), Panel1MinSize = 440, Panel2MinSize = 320,
+                SplitterDistance = 590, SplitterWidth = 7, FixedPanel = FixedPanel.Panel1
             };
             _modes.TabPages.Add(BuildGamePage());
             _modes.TabPages.Add(BuildWebPage());
@@ -56,47 +60,43 @@ namespace Hbs.TestClient
             split.Panel1.Controls.Add(_modes);
             split.Panel2.Controls.Add(BuildResults());
             Controls.Add(split);
-            // A short viewport must scroll the whole surface rather than shrink
-            // the results underneath their headings until the report disappears.
-            SizeChanged += delegate { FitSplit(split); };
-            FontChanged += delegate { FitSplit(split); };
-            FitSplit(split);
             UiTheme.Apply(this);
             UpdateModeFields();
             UpdateAccountFields();
             UpdateWebFields();
+            UpdateTransportFields();
             RefreshResults();
             UiTick();
-        }
-
-        private void FitSplit(SplitContainer split)
-        {
-            if (split.IsDisposed || IsDisposed) return;
-            int minimumHeight = Math.Max(420, Font.Height * 28);
-            split.MinimumSize = new Size(0, minimumHeight);
-            split.Height = Math.Max(minimumHeight, ClientSize.Height - Padding.Vertical);
-            split.Panel1MinSize = Math.Max(170, Font.Height * 11);
-            split.Panel2MinSize = Math.Max(220, Font.Height * 14);
-            int maximumDistance = split.Height - split.SplitterWidth - split.Panel2MinSize;
-            if (split.SplitterDistance > maximumDistance) split.SplitterDistance = maximumDistance;
-            AutoScrollMinSize = new Size(0, minimumHeight + Padding.Vertical);
         }
 
         private TabPage BuildGamePage()
         {
             TableLayoutPanel settings = Stack();
-            settings.Controls.Add(Note("Open game sessions with a controlled ramp. Existing credentials are reused for every session; repeated logins can replace one another on the server."));
             TableLayoutPanel target = Grid(3);
             _host = AddField(target, "Host", "127.0.0.1", 0, 0);
-            _port = AddField(target, "TCP port", "9339", 1, 0);
-            _mode = AddChoice(target, "Session mode", 2, 0, "login", "hold", "keepalive");
+            _port = AddField(target, "Server port", "9339", 1, 0);
+            _gameTransport = AddChoice(target, "Transport", 2, 0, "Direct TCP", "TLS");
+            _mode = AddChoice(target, "Session mode", 0, 1, "login", "hold", "keepalive");
+            _hold = AddField(target, "Hold seconds", "10", 1, 1, "Used by hold and keepalive modes.");
+            _ka = AddField(target, "Keepalive ms", "3000", 2, 1);
+            TableLayoutPanel tls = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, Margin = new Padding(0) };
+            tls.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            tls.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            _tlsButton = MakeButton("TLS settings…", delegate { TlsSettingsDialog.Edit(this, _tlsSettings); UpdateTransportFields(); });
+            _tlsSummary = new Label { Dock = DockStyle.Fill, AutoSize = true, TextAlign = ContentAlignment.MiddleLeft, Tag = "muted", Padding = new Padding(0, 5, 0, 0) };
+            tls.Controls.Add(_tlsButton, 0, 0); tls.Controls.Add(_tlsSummary, 1, 0);
+            target.Controls.Add(tls, 0, 2); target.SetColumnSpan(tls, 3);
+            _gameTransport.SelectedIndexChanged += delegate
+            {
+                if (_gameTransport.SelectedIndex == 1 && _port.Text.Trim() == "9339") _port.Text = "19339";
+                else if (_gameTransport.SelectedIndex == 0 && _port.Text.Trim() == "19339") _port.Text = "9339";
+                UpdateTransportFields();
+            };
             settings.Controls.Add(Group("Target and session", target));
             TableLayoutPanel load = Grid(3);
             _sessions = AddField(load, "Total sessions", "50", 0, 0);
-            _ramp = AddField(load, "New sessions / second", "25", 1, 0, "Use 0 to start all sessions at once.");
+            _ramp = AddField(load, "Ramp / second", "25", 1, 0, "Use 0 to start all sessions at once.");
             _concurrency = AddField(load, "Concurrent sessions", "50", 2, 0, "The engine's semaphore covers the full session, including its hold period.");
-            _hold = AddField(load, "Hold duration (seconds)", "10", 0, 1, "Used by hold and keepalive modes.");
-            _ka = AddField(load, "Keepalive interval (ms)", "3000", 1, 1);
             settings.Controls.Add(Group("Load profile", load));
             _mode.SelectedIndexChanged += delegate { UpdateModeFields(); };
             TableLayoutPanel account = Stack();
@@ -112,7 +112,7 @@ namespace Hbs.TestClient
             settings.Controls.Add(Group("Accounts", account));
             TableLayoutPanel probes = Stack();
             _oversized = Check("Send an oversized keepalive payload (2,100 bytes)");
-            _coalesced = Check("Send two keepalive frames in one TCP write");
+            _coalesced = Check("Send two keepalive frames in one write");
             probes.Controls.Add(_oversized);
             probes.Controls.Add(_coalesced);
             settings.Controls.Add(Group("Optional wire probes", probes));
@@ -126,7 +126,6 @@ namespace Hbs.TestClient
         private TabPage BuildWebPage()
         {
             TableLayoutPanel settings = Stack();
-            settings.Controls.Add(Note("Exercise the JSON API. HTTP 429 responses are reported separately from transport errors. Choosing register creates real server accounts."));
             TableLayoutPanel target = Grid(2);
             _url = AddField(target, "Base URL", "http://127.0.0.1:8088", 0, 0);
             _endpoint = AddChoice(target, "Endpoint", 1, 0, "login", "register", "players", "player", "alliances");
@@ -188,7 +187,7 @@ namespace Hbs.TestClient
             result.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             result.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             result.Controls.Add(_resultTitle, 0, 0);
-            TableLayoutPanel metrics = Grid(4);
+            TableLayoutPanel metrics = Grid(2);
             string[] names = { "Attempted", "Succeeded", "Failures", "Latency p95" };
             for (int i = 0; i < names.Length; i++)
             {
@@ -198,7 +197,7 @@ namespace Hbs.TestClient
                 card.Controls.Add(_metricCaptions[i]);
                 _metricValues[i] = new Label { Text = "—", AutoSize = true, Tag = "heading" };
                 card.Controls.Add(_metricValues[i]);
-                metrics.Controls.Add(card, i, 0);
+                metrics.Controls.Add(card, i % 2, i / 2);
             }
             result.Controls.Add(metrics, 0, 1);
             _resultDetail.Margin = new Padding(3, 0, 3, 5);
@@ -255,7 +254,11 @@ namespace Hbs.TestClient
             {
                 string host = _host.Text.Trim();
                 if (host.Length == 0) throw new ArgumentException("Enter the game server host.");
-                GameStressOptions o = GameStressOptions.CreateDefault(host, Number(_port, "TCP port", 1, 65535));
+                GameStressOptions o = GameStressOptions.CreateDefault(host, Number(_port, "Server port", 1, 65535));
+                o.UseTls = _gameTransport.SelectedIndex == 1;
+                o.TlsServerName = o.UseTls ? _tlsSettings.ServerName : null;
+                o.TlsCertificateSha256 = o.UseTls ? _tlsSettings.CertificateSha256 : null;
+                _gameTransportName = o.UseTls ? "TLS" : "Direct TCP";
                 o.Sessions = Number(_sessions, "Total sessions", 1);
                 o.RampPerSecond = Number(_ramp, "New sessions per second", 0);
                 o.MaxConcurrent = Number(_concurrency, "Concurrent sessions", 1);
@@ -393,7 +396,7 @@ namespace Hbs.TestClient
             string report = game ? _gameReport : _webReport;
             bool running = game ? _gameRunning : _webRunning;
             bool stopping = game ? _gameStopping : _webStopping;
-            _resultTitle.Text = (game ? "Game" : "WebAPI") + " results · " + (game ? _gameState : _webState);
+            _resultTitle.Text = (game ? "Game / " + _gameTransportName : "WebAPI") + " results · " + (game ? _gameState : _webState);
             _metricCaptions[1].Text = game ? "Logged in" : "HTTP success";
             _metricCaptions[2].Text = "Failure events";
             _metricCaptions[3].Text = game ? "Login latency p95" : "Request latency p95";
@@ -408,7 +411,15 @@ namespace Hbs.TestClient
             _output.Text = running
                 ? stopping ? "Stop requested. Waiting for in-flight connections or requests to finish; their existing timeouts still apply."
                     : "Test running. You can switch between Game socket and WebAPI; each test has its own Stop button."
-                : report ?? "No test has run yet. Configure a target above, then start a test.";
+                : report ?? "No test has run yet. Configure a target on the left, then start a test.";
+        }
+
+        private void UpdateTransportFields()
+        {
+            if (_tlsButton == null || _gameTransport == null) return;
+            bool tls = _gameTransport.SelectedIndex == 1;
+            _tlsButton.Enabled = tls;
+            _tlsSummary.Text = tls ? _tlsSettings.Summary : "Direct TCP · no TLS";
         }
 
         private void UpdateModeFields()
@@ -457,10 +468,22 @@ namespace Hbs.TestClient
 
         private static Control Group(string title, Control content)
         {
-            GroupBox group = new GroupBox { Text = title, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, Padding = new Padding(10, 18, 10, 9), Margin = new Padding(0, 0, 0, 9) };
-            content.Dock = DockStyle.Top;
-            group.Controls.Add(content);
-            return group;
+            // TableLayout measures both rows explicitly. GroupBox + Dock.Top
+            // clips its last controls on Mono and some font/DPI combinations.
+            TableLayoutPanel card = new TableLayoutPanel
+            {
+                ColumnCount = 1, RowCount = 2, AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top,
+                Padding = new Padding(8, 3, 8, 4), Margin = new Padding(0, 0, 0, 5)
+            };
+            card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            card.Controls.Add(new Label { Text = title, AutoSize = true, Dock = DockStyle.Fill, Tag = "heading", Margin = new Padding(0, 0, 0, 3) }, 0, 0);
+            content.Dock = DockStyle.Fill;
+            content.Margin = new Padding(0);
+            card.Controls.Add(content, 0, 1);
+            return card;
         }
 
         private static Label Note(string text)
@@ -471,8 +494,8 @@ namespace Hbs.TestClient
         private TextBox AddField(TableLayoutPanel grid, string label, string value, int column, int row, string hint = null)
         {
             TableLayoutPanel field = Stack();
-            field.Margin = new Padding(0, 2, 10, 7);
-            Label caption = new Label { Text = label, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 4) };
+            field.Margin = new Padding(0, 1, 8, 4);
+            Label caption = new Label { Text = label, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 2) };
             TextBox input = new TextBox { Text = value, Dock = DockStyle.Top, Margin = new Padding(0) };
             field.Controls.Add(caption); field.Controls.Add(input);
             if (hint != null) { _tips.SetToolTip(input, hint); _tips.SetToolTip(caption, hint); }
@@ -483,8 +506,8 @@ namespace Hbs.TestClient
         private static ComboBox AddChoice(TableLayoutPanel grid, string label, int column, int row, params string[] items)
         {
             TableLayoutPanel field = Stack();
-            field.Margin = new Padding(0, 2, 10, 7);
-            field.Controls.Add(new Label { Text = label, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 4) });
+            field.Margin = new Padding(0, 1, 8, 4);
+            field.Controls.Add(new Label { Text = label, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 2) });
             ComboBox choice = new ComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0) };
             choice.Items.AddRange(items); choice.SelectedIndex = 0;
             field.Controls.Add(choice); grid.Controls.Add(field, column, row);
@@ -510,12 +533,12 @@ namespace Hbs.TestClient
 
         private static CheckBox Check(string text)
         {
-            return new CheckBox { Text = text, AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 3, 0, 5) };
+            return new CheckBox { Text = text, AutoSize = true, Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 3) };
         }
 
         private static Button MakeButton(string text, EventHandler click, string style = null)
         {
-            Button button = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(12, 5, 12, 5), Margin = new Padding(0, 2, 8, 2), Tag = style };
+            Button button = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(8, 3, 8, 3), Margin = new Padding(0, 2, 8, 2), Tag = style };
             button.Click += click;
             return button;
         }

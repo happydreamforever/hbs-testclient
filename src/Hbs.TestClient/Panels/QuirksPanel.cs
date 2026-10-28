@@ -38,9 +38,9 @@ namespace Hbs.TestClient
 SERVER QUIRKS — HBS private server, as verified in source + vs the mock
 
 FRAMING (TCP 9339: u16 id | u24 len | u16 version, big-endian)
- 1. Drain-point discard: after decoding a frame, 1-6 leftover bytes in the
-    buffer are thrown away (Token.Reset). Stray bytes after a frame are
-    silently eaten — probe: Builder > Send as raw bytes with a frame+trailer.
+ 1. Partial tails are retained: Device.Process consumes complete frames and
+    Token.KeepTail keeps every incomplete header/payload, including 1-6 bytes.
+    Garbage trailers can poison the next frame; use valid fragmentation probes.
  2. The receive path uses a 2048-byte SAEA buffer: a frame bigger than ~2042
     bytes needs segment accumulation. Probe: oversized 2100-byte 10108.
  3. Unknown message ids are consumed and their recv nonce advances anyway.
@@ -49,7 +49,7 @@ LOGIN CRYPTO (X25519 + XSalsa20-Poly1305, keys from the stock client)
  4. 10101 box nonce = blake2b(clientPK||serverPK) truncated to 24 bytes.
  5. 20104/20103 are boxed with blake2b(SNonce||clientPK||serverPK) — the
     server's Authentication_OK nonce, NOT the login nonce. The plaintext is
-    RNonce(24) || serverPK(32) || body, so parsers must read at offset 56.
+    RNonce(24) || clientPK(32) || body, so parsers must read at offset 56.
  6. 20103 (auth failed) IS encrypted even though the failure path 'skips'
     crypto: the Authentication constructor already set State.LOGIN before
     CheckClient runs. A version-gate rejection arrives boxed.
@@ -88,8 +88,9 @@ WEB API (HTTP 8088, JSON)
 PROBES THIS CLIENT SHIPS (Stress tab checkboxes / harness flags)
     oversized   10108 with a 2100-byte payload (crosses the 2048 buffer)
     coalesced   two 10108 frames in ONE TCP write (nonce desync detector)
-    trailer     a normal frame followed by 3 stray bytes in one write
-                (drain-point discard detector)
+    fragmented  a valid encrypted frame split across two writes (E2E)
+                (TCP may coalesce writes; parser contracts test exact cuts)
+    raw trailer intentionally malformed bytes; may stall later frames until close
 ";
     }
 }

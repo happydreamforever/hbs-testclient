@@ -1,9 +1,10 @@
 # HBS Test Client
 
 Desktop test/load client for the **HBS** Boom Beach private server
-(`../HBS_src/`): game socket on **TCP 9339** (Supercell framing + NaCl
-crypto) and WebAPI on **HTTP 8088** (JSON). Built to poke every verified
-server quirk on purpose and to load both transports.
+(`../HBS_src/`): game socket on **direct TCP 9339** or optional **TLS 19339**,
+with Supercell framing and NaCl crypto inside either transport. WebAPI uses
+**HTTP 8088** (JSON; check the server configuration). Built to probe verified
+server behavior and exercise game and WebAPI traffic.
 
 ```
 HbsTestClient.sln
@@ -41,12 +42,15 @@ Each step only passes if the previous one already does:
    The same vectors through the independent Python implementation.
 3. **E2E vs the mock** — `dotnet run --project src/Hbs.Harness -c Release -- e2e`
    Spawns the mock, does three full logins (fresh account / version-gated /
-   IP-paired), keepalive + coalesced + oversized + trailing-partial probes,
+   IP-paired), keepalive + coalesced + oversized + valid fragmented-frame probes,
    WebAPI register/login/429, then asserts the mock's decrypted report
-   matches byte-for-byte. **This is the core proof**: two independent
-   implementations agree on every decrypted byte and nonce.
+   matches byte-for-byte. Two independent implementations agree on the checked
+   fields, decrypted bytes and nonces; the mock is not a substitute for HBS.
 4. **Headless load vs the mock** — `stress` and `webstress` (below).
-5. **Real server** — see `docs/windows-e2e.md` (build the WinForms exe and
+5. **Actual server codecs** — `Hbs.Harness server-contracts --assembly /path/to/HBS.exe`
+   invokes the compiled HBS readers/writers/decoders without starting its
+   listeners or database. Build that server assembly from the version under test.
+6. **Real server** — see `docs/windows-e2e.md` (build the WinForms exe and
    run the harness against the live server from Windows).
 
 ## Harness (works on this Linux box)
@@ -81,8 +85,8 @@ python3 tools/mockserver.py --api               # + WebAPI :8088 (429s on)
 python3 tools/mockserver.py --api --report r.json
 ```
 
-The mock implements the server's quirks on purpose: drain-point buffer
-discard, +2-LE nonces, 20103 being boxed, verify_16's missing 16th MAC byte,
+The mock implements the server's quirks on purpose: incomplete-frame tail
+retention, +2-LE nonces, 20103 being boxed, verify_16's missing 16th MAC byte,
 PublicBox routing to the encrypt direction, IP pairing, NewUser on
 `UserID<=0`, and the 10/min/IP limiter.
 
@@ -91,7 +95,7 @@ PublicBox routing to the encrypt direction, IP pairing, NewUser on
 Build on Windows with any .NET Framework 4.8 SDK/msbuild (or `dotnet build`
 with .NET 8 SDK installed) and run `src/Hbs.TestClient/bin/Release/net48/Hbs.TestClient.exe`:
 
-- **Connection** — grouped endpoint/account settings, state-aware actions,
+- **Connection** — Direct TCP/TLS selector, certificate settings, state-aware actions,
   masked token and live session/nonce/traffic status.
 - **WebAPI** — register/login (seeds the IP-pairing cache), players,
   a 12-shot rate-limit probe.
@@ -101,10 +105,13 @@ with .NET 8 SDK installed) and run `src/Hbs.TestClient/bin/Release/net48/Hbs.Tes
   metrics and latency, detailed results and CSV file selection.
 - **Quirks** — the server behaviour field guide (what each probe is for).
 
-The resizable activity log supports pause/resume, auto-scroll, copy and clear;
-bounded batching keeps display work under control during traffic bursts.
+The window starts maximized. Builder, WebAPI and Stress use side-by-side
+settings and output panes. Help and the activity log are collapsible so the
+main panels keep more space. The log supports pause/resume, auto-scroll, copy
+and clear with bounded batching during traffic bursts.
 
-See [docs/ui.md](docs/ui.md) for UI behavior and Windows checks,
+See [docs/tls.md](docs/tls.md) for TLS configuration and certificate validation,
+[docs/ui.md](docs/ui.md) for UI behavior and Windows checks,
 `docs/windows-e2e.md` for the full real-server E2E walkthrough and
 `docs/usage.md` for the detailed manual (every harness flag, mock flag, tab,
 CSV column and the troubleshooting table).

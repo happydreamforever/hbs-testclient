@@ -22,6 +22,7 @@ namespace Hbs.TestClient
 
         private readonly Action<string> _log;
         private readonly Func<GameSession> _session;
+        private readonly ConnectionPanel _connection;
         private readonly ToolTip _tips = new ToolTip();
         private ComboBox _templates;
         private ComboBox _previewKind;
@@ -42,14 +43,14 @@ namespace Hbs.TestClient
         private bool _loading;
         private bool _encodeValid;
 
-        public MessageBuilderPanel(Action<string> log, Func<GameSession> session)
+        public MessageBuilderPanel(Action<string> log, Func<GameSession> session, ConnectionPanel connection = null)
         {
             _log = log;
             _session = session;
+            _connection = connection;
             DoubleBuffered = true;
-            AutoScroll = true;
-            AutoScrollMinSize = new Size(0, 400);
-            Padding = new Padding(12);
+            AutoScroll = false;
+            Padding = new Padding(0);
 
             TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -61,7 +62,7 @@ namespace Hbs.TestClient
             TableLayoutPanel header = new TableLayoutPanel
             {
                 Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3,
-                Padding = new Padding(12), Margin = new Padding(0, 0, 0, 8)
+                Padding = new Padding(6), Margin = new Padding(0, 0, 0, 5)
             };
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 64));
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 18));
@@ -106,16 +107,16 @@ namespace Hbs.TestClient
 
             SplitContainer editor = new SplitContainer
             {
-                Dock = DockStyle.Fill, Orientation = Orientation.Horizontal,
-                Size = new Size(700, 360), SplitterWidth = 7,
-                Panel1MinSize = 80, Panel2MinSize = 90, SplitterDistance = 190
+                Dock = DockStyle.Fill, Orientation = Orientation.Vertical,
+                Size = new Size(1100, 540), SplitterWidth = 7,
+                Panel1MinSize = 350, Panel2MinSize = 320, SplitterDistance = 540
             };
             TableLayoutPanel fieldCard = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 2, Padding = new Padding(8)
             };
-            fieldCard.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             fieldCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            fieldCard.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0));
             fieldCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             fieldCard.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             fieldCard.Controls.Add(Heading("Message fields"), 0, 0);
@@ -124,6 +125,7 @@ namespace Hbs.TestClient
                 Dock = DockStyle.Fill, AutoSize = true, Tag = "muted",
                 TextAlign = ContentAlignment.MiddleRight, Margin = new Padding(8, 0, 0, 6)
             };
+            _lastInfo.Visible = false;
             fieldCard.Controls.Add(_lastInfo, 1, 0);
             Panel fieldScroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = new Padding(0) };
             _fields = new TableLayoutPanel
@@ -211,12 +213,22 @@ namespace Hbs.TestClient
             GameSession session = _session();
             bool usable = session != null && session.IsUsable;
             _sessionInfo.Text = usable
-                ? "Connection: " + session.State + (session.State == SessionState.Logged ? " - normal sends use SecretBox" : " - normal sends are plaintext")
+                ? "Connection: " + session.TransportDescription + " · " + session.State + (session.State == SessionState.Logged ? " - normal sends use SecretBox" : " - game payloads are unboxed")
                 : "Connect on the Connection tab to enable sending";
             _sessionInfo.ForeColor = usable ? UiTheme.Success : UiTheme.Muted;
             _lastInfo.ForeColor = _encodeValid ? UiTheme.Success : UiTheme.Danger;
-            bool canSend = usable && _encodeValid && !_busy;
-            _send.Enabled = _sendRaw.Enabled = _sendWait.Enabled = canSend;
+            bool canSend = usable && _encodeValid && !_busy && (_connection == null || !_connection.IsBusy);
+            int id = _encodeValid ? CurrentId() : -1;
+            bool authentication = id == MessageIds.Authentication;
+            bool freshSession = usable && session.State == SessionState.Connected;
+            bool phaseValid = (id != MessageIds.SessionRequest && !authentication) || freshSession;
+            _send.Text = authentication ? "Authenticate" : "Send message";
+            _send.Enabled = canSend && phaseValid && (!authentication || CurrentVersion() == 1);
+            _sendWait.Enabled = canSend && phaseValid && !authentication;
+            _sendRaw.Enabled = canSend;
+            _tips.SetToolTip(_send, authentication
+                ? "On a fresh connection, performs the handshake and boxes these login fields with LoginAsync (header version 1)."
+                : "Uses the normal session encryption for this message. SessionRequest requires a fresh TCP session.");
         }
 
         private void LoadTemplate(int index)
@@ -256,11 +268,11 @@ namespace Hbs.TestClient
                 _fields.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 Label caption = new Label
                 {
-                    Text = field.Name + Environment.NewLine + "[" + field.Type + "]",
+                    Text = field.Name,
                     AutoSize = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
-                    Margin = new Padding(0, 7, 12, 7)
+                    Margin = new Padding(0, 4, 10, 4)
                 };
-                TextBox box = new TextBox { Text = field.TextValue, Dock = DockStyle.Top, Margin = new Padding(0, 8, 0, 8) };
+                TextBox box = new TextBox { Text = field.TextValue, Dock = DockStyle.Top, Margin = new Padding(0, 4, 0, 4) };
                 if (field.Type == FieldType.Commands || field.Type == FieldType.ByteArrayHex)
                 {
                     box.Multiline = true;
@@ -271,6 +283,7 @@ namespace Hbs.TestClient
                         ? "One command per line: command ID, hexadecimal body. The count is calculated automatically."
                         : "Hexadecimal bytes; spaces and dashes are accepted.");
                 }
+                _tips.SetToolTip(caption, "Field type: " + field.Type);
                 MessageField capturedField = field;
                 TextBox capturedBox = box;
                 box.TextChanged += delegate { capturedField.TextValue = capturedBox.Text; UpdatePreview(); };
@@ -279,7 +292,7 @@ namespace Hbs.TestClient
             }
             if (_current.Fields.Count == 0)
             {
-                Label empty = new Label { Text = "This message has no payload fields.", AutoSize = true, Dock = DockStyle.Fill, Tag = "muted", Margin = new Padding(0, 8, 0, 8) };
+                Label empty = new Label { Text = "This message has no payload fields.", AutoSize = true, Dock = DockStyle.Fill, Tag = "muted", Margin = new Padding(0, 4, 0, 4) };
                 _fields.Controls.Add(empty, 0, 0);
                 _fields.SetColumnSpan(empty, 2);
             }
@@ -312,12 +325,15 @@ namespace Hbs.TestClient
             {
                 MessageTemplate template = Snapshot();
                 byte[] payload = template.EncodePayload();
+                if (template.Identifier == MessageIds.Authentication) AuthenticationFields.ToLoginOptions(payload);
                 if (payload.Length > 0xFFFFFF) throw new FormatException("Payload exceeds the 24-bit frame length.");
                 byte[] frame = FrameCodec.Encode(template.Identifier, payload, template.Version);
                 byte[] displayed = _previewKind.SelectedIndex == 1 ? frame : payload;
                 string hex = HexDump.ToHex(displayed);
                 const int maxHex = 12000;
                 StringBuilder text = new StringBuilder();
+                if (template.Identifier == MessageIds.Authentication)
+                    text.AppendLine("Inner login fields only. Authenticate adds the handshake, key/nonce prefix and PublicBox envelope. Raw sends these unwrapped bytes intentionally.");
                 text.AppendLine("ID " + template.Identifier + " | version " + template.Version + " | payload " + payload.Length + " B | frame " + frame.Length + " B");
                 text.Append(hex.Length > maxHex ? hex.Substring(0, maxHex) + " ... (preview truncated)" : hex);
                 _preview.Text = text.ToString();
@@ -338,6 +354,7 @@ namespace Hbs.TestClient
         private async void Run(Func<Task> action, string progress)
         {
             if (_busy) return;
+            if (_connection != null && !_connection.TryBeginExternalAction()) return;
             SetBusy(true);
             SetActionStatus(progress, UiTheme.Muted);
             try { await action(); }
@@ -349,6 +366,7 @@ namespace Hbs.TestClient
             }
             finally
             {
+                if (_connection != null) _connection.EndExternalAction();
                 if (!IsDisposed && !Disposing) SetBusy(false);
             }
         }
@@ -380,6 +398,18 @@ namespace Hbs.TestClient
             GameSession session = RequireSession();
             MessageTemplate template = Snapshot();
             byte[] payload = template.EncodePayload();
+            CheckNormalPhase(session, template);
+            if (template.Identifier == MessageIds.Authentication)
+            {
+                GameSessionOptions options = AuthenticationFields.ToLoginOptions(payload);
+                LoginResult login = await Task.Run(delegate { return session.LoginAsync(options); });
+                if (IsDisposed || Disposing) return;
+                string result = "Authentication: " + login.Outcome + " · player " + login.PlayerId
+                    + (login.ErrorCode == 0 ? string.Empty : " · code " + login.ErrorCode);
+                SetActionStatus(result, login.Success ? UiTheme.Success : UiTheme.Danger);
+                _log("builder " + result);
+                return;
+            }
             await Task.Run(delegate { session.SendFrame(template.Identifier, payload, template.Version); });
             if (IsDisposed || Disposing) return;
             string summary = "Sent " + template.Name + " (ID " + template.Identifier + ", " + payload.Length + " B payload)";
@@ -403,6 +433,9 @@ namespace Hbs.TestClient
         {
             GameSession session = RequireSession();
             MessageTemplate template = Snapshot();
+            CheckNormalPhase(session, template);
+            if (template.Identifier == MessageIds.Authentication)
+                throw new InvalidOperationException("Use Authenticate for the complete login exchange.");
             byte[] payload = template.EncodePayload();
             await Task.Run(delegate { session.SendFrame(template.Identifier, payload, template.Version); });
             if (IsDisposed || Disposing) return;
@@ -413,6 +446,15 @@ namespace Hbs.TestClient
                 : "Reply " + reply.Id + ": " + reply.Payload.Length + " B decrypted, version " + reply.Version;
             SetActionStatus(summary, reply == null ? UiTheme.Muted : UiTheme.Success);
             _log("builder " + summary);
+        }
+
+        private static void CheckNormalPhase(GameSession session, MessageTemplate template)
+        {
+            if ((template.Identifier == MessageIds.SessionRequest || template.Identifier == MessageIds.Authentication)
+                && session.State != SessionState.Connected)
+                throw new InvalidOperationException("Session/authentication messages require a fresh connection. Disconnect and Connect first.");
+            if (template.Identifier == MessageIds.Authentication && template.Version != 1)
+                throw new InvalidOperationException("Normal authentication uses header version 1. Raw send is an unwrapped probe.");
         }
 
         private void CopyPreview()
