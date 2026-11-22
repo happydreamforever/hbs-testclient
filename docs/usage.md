@@ -12,7 +12,7 @@ client — it documents every server behaviour this tool exploits.
 |---|---|---|
 | `src/Hbs.Core` | protocol library: crypto (server's own TweetNaCl code), login FSM, stress engines, WebAPI client, MiniJson | anywhere (netstandard2.0, zero NuGet) |
 | `src/Hbs.Harness` | console tool: `selftest`, `e2e`, `login`, `stress`, `webstress` | Linux (this box, `/tmp/dotnet8/dotnet`) and Windows (.NET 8) |
-| `src/Hbs.TestClient` | WinForms GUI with 5 tabs | Windows (net48 exe; only *compiles* on Linux) |
+| `src/Hbs.TestClient` | WinForms GUI with 7 tabs | Windows (net48 exe; only *compiles* on Linux) |
 | `tools/mockserver.py` | stand-in server with **independent** Python crypto | anywhere with Python 3, stdlib only |
 
 ---

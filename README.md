@@ -20,7 +20,7 @@ HbsTestClient.sln
 │   ├── Scenarios/        nested message/delay/loop sequences, account pool, runner
 │   ├── WebApi/           WebApiClient (HttpWebRequest) + MiniJson
 │   ├── Binary/Text/      ByteWriter/ByteReader, HexDump
-├── src/Hbs.TestClient    net48 WinForms UI (6 tabs; compiles on Linux,
+├── src/Hbs.TestClient    net48 WinForms UI (7 tabs; compiles on Linux,
 │                         RUN it on Windows)
 ├── src/Hbs.Harness       net8.0 console: selftest / e2e / login /
 │                         stress / webstress / scenario — the verification chain
@@ -69,9 +69,14 @@ $H src/Hbs.Harness/bin/Release/net8.0/Hbs.Harness.dll login --host 127.0.0.1 --p
 #   --create-accounts       opt-in: UserID<=0 per session -> real accounts
 #   (default creds are a FIXED id+token — no accounts are created)
 
-# WebAPI load; 429s (10 req/min/IP limiter) counted separately
+# WebAPI load; 429s from targets that enforce a rate limit are counted separately
 ... webstress --url http://127.0.0.1:8088 -n 50 --workers 8 --pace
 ```
+
+For incremental bursts of **valid, distinct HTTP login accounts**, the Linux
+fixture in [HTTP_LOGIN_LOAD.md](docs/HTTP_LOGIN_LOAD.md) starts its own local
+MongoDB and the actual HBS HTTP implementation. It also checks that each
+response contains the expected account identity.
 
 Exit code 0 = at least one success. `Hung` in the summary means TCP-accepted
 but never answered — the server's SAEA pool (`MaxOnlinePlayers + 1`) is
@@ -104,6 +109,9 @@ with .NET 8 SDK installed) and run `src/Hbs.TestClient/bin/Release/net48/Hbs.Tes
   preview; send auto-SecretBoxed, as raw bytes, or send-and-wait.
 - **Stress** — grouped game/web controls, independent stop/restart, completed-run
   metrics and latency, detailed results and CSV file selection.
+- **HTTP Login Load** — incremental simultaneous logins against a running HTTP
+  server, using one account or a CSV of distinct existing accounts. Shows
+  per-stage outcomes and exports redacted JSON; see [load guide](docs/HTTP_LOGIN_LOAD.md).
 - **Scenarios** — editable message/delay/nested-loop blocks, distinct accounts,
   TCP/TLS, per-user Stop and detailed event CSV. See [scenario guide](docs/scenarios.md).
 - **Quirks** — the server behaviour field guide (what each probe is for).

@@ -80,10 +80,9 @@ ACCOUNT / PAIRING BEHAVIOUR (the useful ones)
     transport failures. Pool size is MaxOnlinePlayers + 1.
 
 WEB API (HTTP 8088, JSON)
-15. Rate limiter: 10 requests / minute / IP; overflows answer 429 and the
-    stress tools count them separately. webstress --pace paces to the limit.
-16. Keep-alive: the server speaks HTTP/1.1 — request bodies must be drained
-    before an early 429 or the next pipelined request 501s.
+15. Current HBS login/register have no application rate limit. Older servers,
+    the mock, or a proxy may return HTTP 429; the stress tools count those.
+16. The current HBS HTTP server sends Connection: close after each response.
 
 PROBES THIS CLIENT SHIPS (Stress tab checkboxes / harness flags)
     oversized   10108 with a 2100-byte payload (crosses the 2048 buffer)

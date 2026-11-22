@@ -65,7 +65,7 @@ namespace Hbs.TestClient
             _loginBtn = ActionButton("Log in", "POST /api/login", delegate { Run(SafeLogin, "Logging in..."); });
             _loginBtn.Tag = "primary";
             _players = ActionButton("List players", "GET /api/players, page 1 (50 players)", delegate { Run(SafePlayers, "Loading players..."); });
-            _rateProbe = ActionButton("12-login probe", "Send 12 sequential logins; HTTP 429 is an expected probe result.", delegate { Run(SafeRateProbe, "Starting rate-limit probe..."); });
+            _rateProbe = ActionButton("12-login probe", "Send 12 sequential logins to check whether the target returns HTTP 429.", delegate { Run(SafeRateProbe, "Starting rate-limit probe..."); });
             Button[] buttons = { _register, _loginBtn, _players, _rateProbe };
             for (int i = 0; i < buttons.Length; i++) { buttons[i].Dock = DockStyle.Fill; actions.Controls.Add(buttons[i], i % 2, i / 2); }
             left.Controls.Add(actions, 0, 1);

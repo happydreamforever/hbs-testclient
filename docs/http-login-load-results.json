@@ -1,0 +1,823 @@
+{
+  "date": "2026-11-21",
+  "runtime_version": "3.1.32",
+  "mongodb_version": "8.0.34",
+  "method": "Isolated HTTP-only host and owned MongoDB on the same shared six-CPU machine; valid synthetic users with 100000 PBKDF2 iterations, unique source IPs, log level 1, and 15-second response deadlines.",
+  "baseline": {
+    "type": "isolated_real_auth",
+    "stages": [
+      {
+        "requested": 1,
+        "connected_before_burst": 1,
+        "connect_seconds": 0.001,
+        "send_seconds": 0.0,
+        "response_deadline_seconds": 15.0,
+        "wall_seconds": 0.39,
+        "outcomes": {
+          "success": 1
+        },
+        "success_p50_ms": 389.9,
+        "success_p95_ms": 389.9,
+        "success_p99_ms": 389.9,
+        "success_rps": 2.56
+      },
+      {
+        "requested": 100,
+        "connected_before_burst": 100,
+        "connect_seconds": 0.043,
+        "send_seconds": 0.008,
+        "response_deadline_seconds": 15.0,
+        "wall_seconds": 2.818,
+        "outcomes": {
+          "success": 100
+        },
+        "success_p50_ms": 1543.3,
+        "success_p95_ms": 2732.0,
+        "success_p99_ms": 2781.5,
+        "success_rps": 35.48
+      },
+      {
+        "requested": 250,
+        "connected_before_burst": 250,
+        "connect_seconds": 0.088,
+        "send_seconds": 0.032,
+        "response_deadline_seconds": 15.0,
+        "wall_seconds": 5.65,
+        "outcomes": {
+          "success": 250
+        },
+        "success_p50_ms": 2859.9,
+        "success_p95_ms": 5387.6,
+        "success_p99_ms": 5557.5,
+        "success_rps": 44.25
+      },
+      {
+        "requested": 500,
+        "connected_before_burst": 500,
+        "connect_seconds": 0.243,
+        "send_seconds": 0.089,
+        "response_deadline_seconds": 15.0,
+        "wall_seconds": 12.471,
+        "outcomes": {
+          "success": 500
+        },
+        "success_p50_ms": 6308.9,
+        "success_p95_ms": 11774.5,
+        "success_p99_ms": 12307.7,
+        "success_rps": 40.09
+      },
+      {
+        "requested": 700,
+        "connected_before_burst": 700,
+        "connect_seconds": 0.296,
+        "send_seconds": 0.063,
+        "response_deadline_seconds": 15.0,
+        "wall_seconds": 15.078,
+        "outcomes": {
+          "success": 649,
+          "timeout": 51
+        },
+        "success_p50_ms": 7459.3,
+        "success_p95_ms": 14117.8,
+        "success_p99_ms": 14780.0,
+        "success_rps": 43.04
+      }
+    ],
+    "password_iterations": 100000,
+    "response_deadline_seconds": 15.0,
+    "runtime": "netcoreapp3.1",
+    "log_level": 1,
+    "cpu_affinity_count": 6,
+    "note": "Distinct synthetic accounts and loopback source IPs; production login code, starting-home JSON, and private MongoDB."
+  },
+  "improved": {
+    "type": "isolated_real_auth",
+    "stages": [
+      {
+        "requested": 1,
+        "connected_before_burst": 1,
+        "connect_seconds": 0.002,
+        "send_seconds": 0.0,
+        "response_deadline_seconds": 15.0,
+        "wall_seconds": 0.407,
+        "outcomes": {
+          "success": 1
+        },
+        "success_p50_ms": 406.7,
+        "success_p95_ms": 406.7,
+        "success_p99_ms": 406.7,
+        "success_rps": 2.46
+      },
+      {
+        "requested": 100,
+        "connected_before_burst": 100,
+        "connect_seconds": 0.044,
+        "send_seconds": 0.01,
+        "response_deadline_seconds": 15.0,
+        "wall_seconds": 2.479,
+        "outcomes": {
+          "success": 100
+        },
+        "success_p50_ms": 1303.0,
+        "success_p95_ms": 2367.7,
+        "success_p99_ms": 2438.3,
+        "success_rps": 40.34
+      },
+      {
+        "requested": 250,
+        "connected_before_burst": 250,
+        "connect_seconds": 0.09,
+        "send_seconds": 0.017,
+        "response_deadline_seconds": 15.0,
+        "wall_seconds": 3.811,
+        "outcomes": {
+          "success": 250
+        },
+        "success_p50_ms": 2148.0,
+        "success_p95_ms": 3717.1,
+        "success_p99_ms": 3760.8,
+        "success_rps": 65.6
+      },
+      {
+        "requested": 500,
+        "connected_before_burst": 500,
+        "connect_seconds": 0.281,
+        "send_seconds": 0.118,
+        "response_deadline_seconds": 15.0,
+        "wall_seconds": 8.217,
+        "outcomes": {
+          "success": 500
+        },
+        "success_p50_ms": 4157.0,
+        "success_p95_ms": 7830.7,
+        "success_p99_ms": 8077.0,
+        "success_rps": 60.85
+      },
+      {
+        "requested": 700,
+        "connected_before_burst": 700,
+        "connect_seconds": 0.368,
+        "send_seconds": 0.109,
+        "response_deadline_seconds": 15.0,
+        "wall_seconds": 11.232,
+        "outcomes": {
+          "success": 700
+        },
+        "success_p50_ms": 5840.3,
+        "success_p95_ms": 10804.2,
+        "success_p99_ms": 11086.8,
+        "success_rps": 62.32
+      },
+      {
+        "requested": 1000,
+        "connected_before_burst": 1000,
+        "connect_seconds": 0.482,
+        "send_seconds": 0.079,
+        "response_deadline_seconds": 15.0,
+        "wall_seconds": 15.19,
+        "outcomes": {
+          "success": 897,
+          "timeout": 103
+        },
+        "success_p50_ms": 7251.5,
+        "success_p95_ms": 14009.4,
+        "success_p99_ms": 14806.4,
+        "success_rps": 59.05
+      }
+    ],
+    "password_iterations": 100000,
+    "response_deadline_seconds": 15.0,
+    "runtime": "netcoreapp3.1",
+    "log_level": 1,
+    "cpu_affinity_count": 6,
+    "note": "Distinct synthetic accounts and loopback source IPs; production login code, starting-home JSON, and private MongoDB."
+  },
+  "slow_baseline": {
+    "type": "isolated_real_auth",
+    "stages": [
+      {
+        "requested": 1,
+        "connected_before_burst": 1,
+        "connect_seconds": 0.007,
+        "send_seconds": 0.008,
+        "response_deadline_seconds": 15.0,
+        "wall_seconds": 0.255,
+        "outcomes": {
+          "success": 1
+        },
+        "success_p50_ms": 246.8,
+        "success_p95_ms": 246.8,
+        "success_p99_ms": 246.8,
+        "success_rps": 3.92
+      }
+    ],
+    "password_iterations": 100000,
+    "response_deadline_seconds": 15.0,
+    "runtime": "netcoreapp3.1",
+    "log_level": 1,
+    "cpu_affinity_count": 6,
+    "note": "Distinct synthetic accounts and loopback source IPs; production login code, starting-home JSON, and private MongoDB.",
+    "slow_connections": {
+      "partial_connections": 100,
+      "normal_login": {
+        "requested": 1,
+        "connected_before_burst": 1,
+        "connect_seconds": 0.002,
+        "send_seconds": 0.0,
+        "response_deadline_seconds": 3,
+        "wall_seconds": 3.005,
+        "outcomes": {
+          "timeout": 1
+        },
+        "success_p50_ms": null,
+        "success_p95_ms": null,
+        "success_p99_ms": null,
+        "success_rps": 0.0
+      }
+    }
+  },
+  "slow_improved": {
+    "type": "isolated_real_auth",
+    "stages": [
+      {
+        "requested": 1,
+        "connected_before_burst": 1,
+        "connect_seconds": 0.001,
+        "send_seconds": 0.0,
+        "response_deadline_seconds": 15.0,
+        "wall_seconds": 0.119,
+        "outcomes": {
+          "success": 1
+        },
+        "success_p50_ms": 118.5,
+        "success_p95_ms": 118.5,
+        "success_p99_ms": 118.5,
+        "success_rps": 8.43
+      }
+    ],
+    "password_iterations": 100000,
+    "response_deadline_seconds": 15.0,
+    "runtime": "netcoreapp3.1",
+    "log_level": 1,
+    "cpu_affinity_count": 6,
+    "note": "Distinct synthetic accounts and loopback source IPs; production login code, starting-home JSON, and private MongoDB.",
+    "slow_connections": {
+      "partial_connections": 100,
+      "normal_login": {
+        "requested": 1,
+        "connected_before_burst": 1,
+        "connect_seconds": 0.002,
+        "send_seconds": 0.001,
+        "response_deadline_seconds": 3,
+        "wall_seconds": 0.381,
+        "outcomes": {
+          "success": 1
+        },
+        "success_p50_ms": 381.0,
+        "success_p95_ms": 381.0,
+        "success_p99_ms": 381.0,
+        "success_rps": 2.62
+      }
+    },
+    "read_deadline": {
+      "outcome": "closed",
+      "elapsed_seconds": 15.01
+    }
+  },
+  "million_preflight": {
+    "type": "isolated_real_auth",
+    "stages": [
+      {
+        "requested": 1000000,
+        "not_attempted": "estimated connection memory 125000 MiB exceeds half of available host memory 8149 MiB"
+      }
+    ],
+    "password_iterations": 100000,
+    "response_deadline_seconds": 15.0,
+    "runtime": "netcoreapp3.1",
+    "log_level": 1,
+    "cpu_affinity_count": 6,
+    "note": "Distinct synthetic accounts and loopback source IPs; production login code, starting-home JSON, and private MongoDB."
+  },
+  "without_rate_limit_2026_11_22": {
+    "date": "2026-11-22",
+    "runtime_version": "3.1.32",
+    "mongodb_version": "8.0.34",
+    "method": "Isolated HTTP-only host and owned MongoDB on the same shared six-CPU machine; valid synthetic users with 100000 PBKDF2 iterations, log level 1, and 15-second response deadlines. Distinct-IP and shared-IP tests ran separately.",
+    "distinct_source_ips": {
+      "type": "isolated_real_auth",
+      "stages": [
+        {
+          "requested": 1,
+          "connected_before_burst": 1,
+          "connect_seconds": 0.001,
+          "send_seconds": 0.0,
+          "response_deadline_seconds": 15.0,
+          "wall_seconds": 0.463,
+          "outcomes": {
+            "success": 1
+          },
+          "success_p50_ms": 463.0,
+          "success_p95_ms": 463.0,
+          "success_p99_ms": 463.0,
+          "success_rps": 2.16
+        },
+        {
+          "requested": 100,
+          "connected_before_burst": 100,
+          "connect_seconds": 0.057,
+          "send_seconds": 0.009,
+          "response_deadline_seconds": 15.0,
+          "wall_seconds": 2.317,
+          "outcomes": {
+            "success": 100
+          },
+          "success_p50_ms": 1166.2,
+          "success_p95_ms": 2184.4,
+          "success_p99_ms": 2300.5,
+          "success_rps": 43.16
+        },
+        {
+          "requested": 250,
+          "connected_before_burst": 250,
+          "connect_seconds": 0.127,
+          "send_seconds": 0.016,
+          "response_deadline_seconds": 15.0,
+          "wall_seconds": 4.271,
+          "outcomes": {
+            "success": 250
+          },
+          "success_p50_ms": 2519.7,
+          "success_p95_ms": 4127.2,
+          "success_p99_ms": 4188.5,
+          "success_rps": 58.53
+        },
+        {
+          "requested": 500,
+          "connected_before_burst": 500,
+          "connect_seconds": 0.226,
+          "send_seconds": 0.063,
+          "response_deadline_seconds": 15.0,
+          "wall_seconds": 8.814,
+          "outcomes": {
+            "success": 500
+          },
+          "success_p50_ms": 4576.2,
+          "success_p95_ms": 8487.8,
+          "success_p99_ms": 8697.6,
+          "success_rps": 56.73
+        },
+        {
+          "requested": 700,
+          "connected_before_burst": 700,
+          "connect_seconds": 0.271,
+          "send_seconds": 0.107,
+          "response_deadline_seconds": 15.0,
+          "wall_seconds": 11.252,
+          "outcomes": {
+            "success": 700
+          },
+          "success_p50_ms": 5542.9,
+          "success_p95_ms": 10693.2,
+          "success_p99_ms": 11065.6,
+          "success_rps": 62.21
+        },
+        {
+          "requested": 1000,
+          "connected_before_burst": 1000,
+          "connect_seconds": 0.397,
+          "send_seconds": 0.258,
+          "response_deadline_seconds": 15.0,
+          "wall_seconds": 15.31,
+          "outcomes": {
+            "success": 906,
+            "timeout": 94
+          },
+          "success_p50_ms": 7517.1,
+          "success_p95_ms": 14136.9,
+          "success_p99_ms": 14700.9,
+          "success_rps": 59.18
+        }
+      ],
+      "password_iterations": 100000,
+      "response_deadline_seconds": 15.0,
+      "runtime": "netcoreapp3.1",
+      "log_level": 1,
+      "cpu_affinity_count": 6,
+      "source_ip_mode": "distinct",
+      "note": "Distinct synthetic accounts; production login code, starting-home JSON, and private MongoDB."
+    },
+    "shared_source_ip": {
+      "type": "isolated_real_auth",
+      "stages": [
+        {
+          "requested": 1,
+          "connected_before_burst": 1,
+          "connect_seconds": 0.001,
+          "send_seconds": 0.0,
+          "response_deadline_seconds": 15.0,
+          "wall_seconds": 0.337,
+          "outcomes": {
+            "success": 1
+          },
+          "success_p50_ms": 336.5,
+          "success_p95_ms": 336.5,
+          "success_p99_ms": 336.5,
+          "success_rps": 2.97
+        },
+        {
+          "requested": 100,
+          "connected_before_burst": 100,
+          "connect_seconds": 0.05,
+          "send_seconds": 0.006,
+          "response_deadline_seconds": 15.0,
+          "wall_seconds": 2.657,
+          "outcomes": {
+            "success": 100
+          },
+          "success_p50_ms": 1364.8,
+          "success_p95_ms": 2556.6,
+          "success_p99_ms": 2599.2,
+          "success_rps": 37.63
+        },
+        {
+          "requested": 250,
+          "connected_before_burst": 250,
+          "connect_seconds": 0.104,
+          "send_seconds": 0.05,
+          "response_deadline_seconds": 15.0,
+          "wall_seconds": 4.206,
+          "outcomes": {
+            "success": 250
+          },
+          "success_p50_ms": 2433.0,
+          "success_p95_ms": 4092.4,
+          "success_p99_ms": 4128.5,
+          "success_rps": 59.43
+        },
+        {
+          "requested": 500,
+          "connected_before_burst": 500,
+          "connect_seconds": 0.175,
+          "send_seconds": 0.061,
+          "response_deadline_seconds": 15.0,
+          "wall_seconds": 7.838,
+          "outcomes": {
+            "success": 500
+          },
+          "success_p50_ms": 3980.1,
+          "success_p95_ms": 7559.9,
+          "success_p99_ms": 7751.1,
+          "success_rps": 63.79
+        },
+        {
+          "requested": 700,
+          "connected_before_burst": 700,
+          "connect_seconds": 0.284,
+          "send_seconds": 0.047,
+          "response_deadline_seconds": 15.0,
+          "wall_seconds": 12.379,
+          "outcomes": {
+            "success": 700
+          },
+          "success_p50_ms": 6162.0,
+          "success_p95_ms": 11980.7,
+          "success_p99_ms": 12298.0,
+          "success_rps": 56.55
+        },
+        {
+          "requested": 1000,
+          "connected_before_burst": 1000,
+          "connect_seconds": 0.444,
+          "send_seconds": 0.078,
+          "response_deadline_seconds": 15.0,
+          "wall_seconds": 15.09,
+          "outcomes": {
+            "success": 931,
+            "timeout": 69
+          },
+          "success_p50_ms": 7463.2,
+          "success_p95_ms": 14217.0,
+          "success_p99_ms": 14989.8,
+          "success_rps": 61.7
+        }
+      ],
+      "password_iterations": 100000,
+      "response_deadline_seconds": 15.0,
+      "runtime": "netcoreapp3.1",
+      "log_level": 1,
+      "cpu_affinity_count": 6,
+      "source_ip_mode": "shared",
+      "note": "Distinct synthetic accounts; production login code, starting-home JSON, and private MongoDB."
+    },
+    "million_preflight": {
+      "type": "isolated_real_auth",
+      "stages": [
+        {
+          "requested": 1000000,
+          "not_attempted": "estimated connection memory 125000 MiB exceeds half of available host memory 7990 MiB"
+        }
+      ],
+      "password_iterations": 100000,
+      "response_deadline_seconds": 15.0,
+      "runtime": "netcoreapp3.1",
+      "log_level": 1,
+      "cpu_affinity_count": 6,
+      "source_ip_mode": "distinct",
+      "note": "Distinct synthetic accounts; production login code, starting-home JSON, and private MongoDB."
+    },
+    "diagnostic": {
+      "method": "Two isolated single-stage 1000-login runs with 30-second client deadlines. Process CPU sampled from /proc at approximately 0.5-second intervals during the first run; one core is 100%. A separate warm single-process probe invoked the production verifier 50 times.",
+      "first_30_second_run": {
+        "type": "isolated_real_auth",
+        "stages": [
+          {
+            "requested": 1000,
+            "connected_before_burst": 1000,
+            "connect_seconds": 0.375,
+            "send_seconds": 0.106,
+            "response_deadline_seconds": 30.0,
+            "wall_seconds": 18.274,
+            "outcomes": {
+              "success": 989,
+              "read_IncompleteReadError": 11
+            },
+            "success_p50_ms": 10003.3,
+            "success_p95_ms": 17533.0,
+            "success_p99_ms": 18025.3,
+            "success_rps": 54.12
+          }
+        ],
+        "password_iterations": 100000,
+        "response_deadline_seconds": 30.0,
+        "runtime": "netcoreapp3.1",
+        "log_level": 1,
+        "cpu_affinity_count": 6,
+        "source_ip_mode": "distinct",
+        "note": "Distinct synthetic accounts; production login code, starting-home JSON, and private MongoDB."
+      },
+      "first_run_burst_process_cpu_average_percent": {
+        "server": 382.3,
+        "mongo": 18.3,
+        "generator": 3.2
+      },
+      "first_run_burst_cpu_samples": 36,
+      "second_30_second_run": {
+        "type": "isolated_real_auth",
+        "stages": [
+          {
+            "requested": 1000,
+            "connected_before_burst": 1000,
+            "connect_seconds": 0.661,
+            "send_seconds": 0.092,
+            "response_deadline_seconds": 30.0,
+            "wall_seconds": 18.846,
+            "outcomes": {
+              "success": 975,
+              "read_IncompleteReadError": 25
+            },
+            "outcome_latency_ms": {
+              "success": {
+                "min": 630.0,
+                "max": 18753.3
+              },
+              "read_IncompleteReadError": {
+                "min": 18544.2,
+                "max": 18568.8
+              }
+            },
+            "success_p50_ms": 10592.1,
+            "success_p95_ms": 18177.5,
+            "success_p99_ms": 18658.4,
+            "success_rps": 51.73
+          }
+        ],
+        "password_iterations": 100000,
+        "response_deadline_seconds": 30.0,
+        "runtime": "netcoreapp3.1",
+        "log_level": 1,
+        "cpu_affinity_count": 6,
+        "source_ip_mode": "distinct",
+        "note": "Distinct synthetic accounts; production login code, starting-home JSON, and private MongoDB."
+      },
+      "second_run_server_log_canceled_reads": 25,
+      "password_verifier": {
+        "sample_count": 50,
+        "wall_seconds": 3.63,
+        "cpu_seconds": 3.6,
+        "cpu_ms_per_verification": 72.0
+      }
+    }
+  },
+  "direct_ui_engine_2026_11_22": {
+    "date": "2026-11-22",
+    "method": "Headless .NET 8 harness using the UI shared direct-login engine against the actual .NET Core 3.1 HBS HTTP implementation and a disposable local MongoDB. One source IP, distinct synthetic accounts, 100000 PBKDF2 iterations, log level 1, 15-second response deadline. Generator, server and database share the six-CPU host.",
+    "generator_runtime": "net8.0 on Linux; the Windows UI uses the same netstandard2.0 engine",
+    "result": {
+      "type": "isolated_real_auth",
+      "stages": [
+        {
+          "requested": 1,
+          "connected_before_burst": 1,
+          "connect_seconds": 0.089,
+          "send_seconds": 0.02,
+          "wall_seconds": 0.486,
+          "outcomes": {
+            "success": 1
+          },
+          "success_p50_ms": 483.1,
+          "success_p95_ms": 483.1,
+          "success_p99_ms": 483.1,
+          "not_attempted": null,
+          "passed": true
+        },
+        {
+          "requested": 100,
+          "connected_before_burst": 100,
+          "connect_seconds": 0.127,
+          "send_seconds": 0.093,
+          "wall_seconds": 3.24,
+          "outcomes": {
+            "success": 100
+          },
+          "success_p50_ms": 1681.2,
+          "success_p95_ms": 3038.4,
+          "success_p99_ms": 3131.4,
+          "not_attempted": null,
+          "passed": true
+        },
+        {
+          "requested": 250,
+          "connected_before_burst": 250,
+          "connect_seconds": 0.256,
+          "send_seconds": 0.029,
+          "wall_seconds": 4.908,
+          "outcomes": {
+            "success": 250
+          },
+          "success_p50_ms": 2777.7,
+          "success_p95_ms": 4779.6,
+          "success_p99_ms": 4863.4,
+          "not_attempted": null,
+          "passed": true
+        },
+        {
+          "requested": 500,
+          "connected_before_burst": 500,
+          "connect_seconds": 0.201,
+          "send_seconds": 0.125,
+          "wall_seconds": 10.583,
+          "outcomes": {
+            "success": 500
+          },
+          "success_p50_ms": 5817.9,
+          "success_p95_ms": 9954.1,
+          "success_p99_ms": 10367.7,
+          "not_attempted": null,
+          "passed": true
+        },
+        {
+          "requested": 700,
+          "connected_before_burst": 700,
+          "connect_seconds": 0.383,
+          "send_seconds": 0.079,
+          "wall_seconds": 13.274,
+          "outcomes": {
+            "success": 700
+          },
+          "success_p50_ms": 6813.1,
+          "success_p95_ms": 12710.8,
+          "success_p99_ms": 13142.9,
+          "not_attempted": null,
+          "passed": true
+        },
+        {
+          "requested": 1000,
+          "connected_before_burst": 1000,
+          "connect_seconds": 0.33,
+          "send_seconds": 0.172,
+          "wall_seconds": 15.214,
+          "outcomes": {
+            "success": 815,
+            "timeout": 185
+          },
+          "success_p50_ms": 7820.1,
+          "success_p95_ms": 14098.7,
+          "success_p99_ms": 14731.1,
+          "not_attempted": null,
+          "passed": false
+        }
+      ],
+      "password_iterations": 100000,
+      "response_deadline_seconds": 15.0,
+      "runtime": "netcoreapp3.1",
+      "log_level": 1,
+      "cpu_affinity_count": 6,
+      "source_ip_mode": "shared",
+      "note": "Distinct synthetic accounts; production login code, starting-home JSON, and private MongoDB."
+    },
+    "previous_result": {
+      "type": "isolated_real_auth",
+      "stages": [
+        {
+          "requested": 1,
+          "connected_before_burst": 1,
+          "connect_seconds": 0.058,
+          "send_seconds": 0.014,
+          "wall_seconds": 0.328,
+          "outcomes": {
+            "success": 1
+          },
+          "success_p50_ms": 325.9,
+          "success_p95_ms": 325.9,
+          "success_p99_ms": 325.9,
+          "not_attempted": null,
+          "passed": true
+        },
+        {
+          "requested": 100,
+          "connected_before_burst": 100,
+          "connect_seconds": 0.1,
+          "send_seconds": 0.12,
+          "wall_seconds": 2.771,
+          "outcomes": {
+            "success": 100
+          },
+          "success_p50_ms": 1470.1,
+          "success_p95_ms": 2578.2,
+          "success_p99_ms": 2619.4,
+          "not_attempted": null,
+          "passed": true
+        },
+        {
+          "requested": 250,
+          "connected_before_burst": 250,
+          "connect_seconds": 0.209,
+          "send_seconds": 0.091,
+          "wall_seconds": 4.064,
+          "outcomes": {
+            "success": 250
+          },
+          "success_p50_ms": 2249.4,
+          "success_p95_ms": 3909,
+          "success_p99_ms": 3936.7,
+          "not_attempted": null,
+          "passed": true
+        },
+        {
+          "requested": 500,
+          "connected_before_burst": 500,
+          "connect_seconds": 0.15,
+          "send_seconds": 0.126,
+          "wall_seconds": 8.503,
+          "outcomes": {
+            "success": 500
+          },
+          "success_p50_ms": 4407.6,
+          "success_p95_ms": 8051.8,
+          "success_p99_ms": 8331.3,
+          "not_attempted": null,
+          "passed": true
+        },
+        {
+          "requested": 700,
+          "connected_before_burst": 700,
+          "connect_seconds": 0.188,
+          "send_seconds": 0.098,
+          "wall_seconds": 11.896,
+          "outcomes": {
+            "success": 700
+          },
+          "success_p50_ms": 5949.1,
+          "success_p95_ms": 11365.5,
+          "success_p99_ms": 11674.6,
+          "not_attempted": null,
+          "passed": true
+        },
+        {
+          "requested": 1000,
+          "connected_before_burst": 1000,
+          "connect_seconds": 0.261,
+          "send_seconds": 0.495,
+          "wall_seconds": 15.614,
+          "outcomes": {
+            "success": 882,
+            "timeout": 118
+          },
+          "success_p50_ms": 7535.1,
+          "success_p95_ms": 14147.4,
+          "success_p99_ms": 14816,
+          "not_attempted": null,
+          "passed": false
+        }
+      ],
+      "password_iterations": 100000,
+      "response_deadline_seconds": 15.0,
+      "runtime": "netcoreapp3.1",
+      "log_level": 1,
+      "cpu_affinity_count": 6,
+      "source_ip_mode": "shared",
+      "note": "Distinct synthetic accounts; production login code, starting-home JSON, and private MongoDB."
+    }
+  }
+}

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Hbs.Core.Game;
@@ -34,6 +35,8 @@ namespace Hbs.Harness
                         return StressAsync(args).GetAwaiter().GetResult();
                     case "webstress":
                         return WebStressAsync(args).GetAwaiter().GetResult();
+                    case "http-login-load":
+                        return HttpLoginLoadAsync(args).GetAwaiter().GetResult();
                     case "scenario":
                         return ScenarioCommand.RunAsync(args).GetAwaiter().GetResult();
                     case "scenario-example":
@@ -55,7 +58,7 @@ namespace Hbs.Harness
         {
             Console.WriteLine(@"HBS harness — verification and load tooling for the HBS test client
 usage:
-  Hbs.Harness selftest crypto|framing|json|roundtrip|scenarios|all
+  Hbs.Harness selftest crypto|framing|json|roundtrip|scenarios|httpload|all
       Known-answer tests against src/Hbs.Harness/Vectors/vectors.json.
   Hbs.Harness e2e [--python PATH] [--quiet] [--keep-report]
       Spawns tools/mockserver.py (independent Python crypto), performs the
@@ -78,6 +81,12 @@ usage:
                         [--endpoint login|register|players|player|alliances]
                         [--user NAME --pass PW] [--pace] [--csv FILE]
       WebAPI load; 429s from the 10/min/IP limiter are counted separately.
+  Hbs.Harness http-login-load --url URL --accounts FILE [--stages 1,100,500,1000]
+                              [--timeout 15] [--connect-timeout 20]
+                              [--repeat-first] [--continue] [--output FILE]
+      Open connections then burst existing HTTP accounts against a running server.
+      Account CSV: username,password[,playerId[,passToken]]. The JSON report has
+      aggregates only. A single generator cannot open one million connections.
   Hbs.Harness scenario --file scenario.json --accounts users.csv [--host H --port P]
                        [--concurrency 4 --ramp 4 --csv events.csv]
                        [--tls --tls-name NAME --tls-pin SHA256 --tls-timeout 10000]
@@ -160,6 +169,10 @@ usage:
             {
                 failures += SelfTests.RunScenarios();
             }
+            if (which == "httpload" || which == "all")
+            {
+                failures += HttpLoginLoadTests.Run();
+            }
             if (failures != 0)
             {
                 Console.WriteLine("selftest: " + failures + " suite(s) failed");
@@ -168,6 +181,42 @@ usage:
         }
 
         // ---------------------------------------------------------------- e2e
+
+        private static async Task<int> HttpLoginLoadAsync(string[] args)
+        {
+            string path = Arg(args, "--accounts", null);
+            if (string.IsNullOrEmpty(path)) throw new ArgumentException("Provide --accounts CSV with existing HTTP accounts.");
+            if (new FileInfo(path).Length > 64L * 1024 * 1024) throw new FormatException("Account CSV exceeds the file size limit.");
+            var accounts = HttpLoginAccountCsv.Parse(File.ReadAllText(path));
+            int timeout = IntArg(args, "--timeout", 15), connectTimeout = IntArg(args, "--connect-timeout", 20);
+            if (timeout < 1 || timeout > 3600 || connectTimeout < 1 || connectTimeout > 3600)
+                throw new ArgumentException("Timeouts must be between 1 and 3600 seconds.");
+            var options = new HttpLoginBurstOptions
+            {
+                BaseUrl = Arg(args, "--url", "http://127.0.0.1:8088"),
+                Stages = HttpLoginBurst.ParseStages(Arg(args, "--stages", "1,100,250,500,700,1000")),
+                Accounts = accounts, RepeatOneAccount = HasFlag(args, "--repeat-first"),
+                ResponseTimeoutMs = timeout * 1000, ConnectTimeoutMs = connectTimeout * 1000,
+                ContinueAfterFailure = HasFlag(args, "--continue")
+            };
+            using (var cancellation = new CancellationTokenSource())
+            {
+                ConsoleCancelEventHandler handler = delegate(object sender, ConsoleCancelEventArgs e) { e.Cancel = true; cancellation.Cancel(); };
+                Console.CancelKeyPress += handler;
+                try
+                {
+                    HttpLoginBurstReport report = await HttpLoginBurst.RunAsync(options, line => Console.WriteLine(line), stage =>
+                        Console.WriteLine("stage=" + stage.Requested + " connected=" + stage.ConnectedBeforeBurst + " success=" + stage.Success
+                            + " failed=" + (stage.Requested - stage.Success) + " p95_ms=" + (stage.P95Ms.HasValue ? stage.P95Ms.Value.ToString("0.0", CultureInfo.InvariantCulture) : "n/a")),
+                        cancellation.Token);
+                    string output = Arg(args, "--output", null);
+                    if (!string.IsNullOrEmpty(output)) File.WriteAllText(output, report.ToJson() + Environment.NewLine);
+                    Console.WriteLine(report.Stopped ? "stopped" : report.Passed ? "PASS" : "FAIL");
+                    return report.Passed ? 0 : 1;
+                }
+                finally { Console.CancelKeyPress -= handler; }
+            }
+        }
 
         private static async Task<int> E2eAsync(string[] args)
         {

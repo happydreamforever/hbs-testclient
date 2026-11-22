@@ -141,7 +141,7 @@ namespace Hbs.TestClient
             settings.Controls.Add(Group("Login credentials", account));
             _endpoint.SelectedIndexChanged += delegate { UpdateWebFields(); };
             TableLayoutPanel pacing = Stack();
-            _pace = Check("Space requests about 6.4 seconds apart (rate-limit pacing)");
+            _pace = Check("Space requests about 6.4 seconds apart (optional pacing)");
             pacing.Controls.Add(_pace);
             settings.Controls.Add(Group("Pacing", pacing));
             settings.Controls.Add(Group("Export", CsvField(out _webCsv)));

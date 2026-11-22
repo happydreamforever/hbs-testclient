@@ -4,6 +4,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net48</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <Prefer32Bit>false</Prefer32Bit>
     <!-- Compile the WinForms exe on Linux; it still only *runs* on Windows. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <LangVersion>7.3</LangVersion>

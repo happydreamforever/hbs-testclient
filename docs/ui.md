@@ -1,6 +1,6 @@
 # Desktop UI guide
 
-The desktop client uses native .NET Framework 4.8 WinForms controls. Its six
+The desktop client uses native .NET Framework 4.8 WinForms controls. Its seven
 tabs include usage notes and share a light palette,
 grouped forms and dark text/hex output. No UI framework or runtime package
 was added. The receive path also serializes the login-to-encrypted-message
@@ -49,6 +49,12 @@ button to expand its longer instructions.
   and can be restarted. Elapsed time updates during a run; metrics and latency
   appear when the engine returns its summary. CSV Browse selects an optional
   output path without starting a test; leave it empty to skip CSV export.
+- **HTTP Login Load:** target a running HTTP server with staged, concurrent
+  logins. Repeat one existing account or import distinct credentials from CSV;
+  see the [load guide](HTTP_LOGIN_LOAD.md) for the CSV format and limits. Stage
+  results update as they finish; Stop closes in-flight connections and Export
+  writes aggregate JSON without credentials. The action sends real logins and
+  can replace pending game-login pairing for the test client's source IP.
 - **Scenarios:** design message/delay/loop blocks, assign distinct accounts and
   execute concurrent TCP/TLS sessions. Designer and Run have separate large
   work areas. See [scenario guide](scenarios.md) for editing and cancellation.

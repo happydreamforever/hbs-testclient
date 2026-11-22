@@ -30,6 +30,7 @@ namespace Hbs.TestClient
         private readonly WebApiPanel _webApi;
         private readonly MessageBuilderPanel _builder;
         private readonly StressPanel _stress;
+        private readonly HttpLoginLoadPanel _httpLoginLoad;
         private readonly ScenariosPanel _scenarios;
         private int _pendingCount;
         private long _droppedLines;
@@ -53,11 +54,13 @@ namespace Hbs.TestClient
             _webApi = new WebApiPanel(LogLine) { Dock = DockStyle.Fill };
             _builder = new MessageBuilderPanel(LogLine, delegate { return _connection.Session; }, _connection) { Dock = DockStyle.Fill };
             _stress = new StressPanel(LogLine) { Dock = DockStyle.Fill };
+            _httpLoginLoad = new HttpLoginLoadPanel(LogLine) { Dock = DockStyle.Fill };
             _scenarios = new ScenariosPanel(LogLine) { Dock = DockStyle.Fill };
             _tabs.TabPages.Add(MakeTab("Connection", _connection));
             _tabs.TabPages.Add(MakeTab("WebAPI", _webApi));
             _tabs.TabPages.Add(MakeTab("Builder", _builder));
             _tabs.TabPages.Add(MakeTab("Stress", _stress));
+            _tabs.TabPages.Add(MakeTab("HTTP Login Load", _httpLoginLoad));
             _tabs.TabPages.Add(MakeTab("Scenarios", _scenarios));
             _tabs.TabPages.Add(MakeTab("Quirks", new QuirksPanel(LogLine) { Dock = DockStyle.Fill }));
             TableLayoutPanel root = new TableLayoutPanel
@@ -82,6 +85,7 @@ namespace Hbs.TestClient
                 _webApi.UiTick();
                 _builder.UiTick();
                 _stress.UiTick();
+                _httpLoginLoad.UiTick();
                 _scenarios.UiTick();
                 GameSession session = _connection.Session;
                 bool logged = session != null && session.State == SessionState.Logged;
@@ -191,13 +195,16 @@ namespace Hbs.TestClient
                         "Then send a keepalive or visit home. User ID 0 or an empty token creates a server account. Session details show counters, nonces and the login result.";
                 case "WebAPI":
                     return "WHAT: test the HTTP API, normally port 8088. HOW: Register, Log in, then request Players. " +
-                        "The probe sends 12 rapid logins; HTTP 429 is an expected limiter response. WebAPI login may pair the next game connection from the same IP to that account.";
+                        "The 12-login probe checks whether the target enforces a limit. WebAPI login may pair the next game connection from the same IP to that account.";
                 case "Builder":
                     return "WHAT: edit protocol templates and inspect the payload. HOW: choose a template, edit fields and review the hex preview. " +
                         "Send uses the Connection session; Raw bypasses game crypto while retaining TCP/TLS. Send + wait observes a common reply for up to three seconds. Read Quirks before sending wire probes.";
                 case "Stress":
                     return "WHAT: run game-socket or HTTP load tests. HOW: set target, session count and ramp/concurrency, then start a transport. " +
                         "Fixed game credentials may replace the same player; account creation is opt-in. A silent handshake can indicate overload: inspect server logs. Results include latency; set a CSV path for per-session export.";
+                case "HTTP Login Load":
+                    return "WHAT: send incremental simultaneous logins directly to a running HTTP server. HOW: enter the base URL, increasing stages and existing credentials, then run. " +
+                        "Use CSV for distinct accounts, or one account for repeated requests. Each stage opens its connections before the burst. Results never include passwords or tokens.";
                 case "Scenarios":
                     return "WHAT: design reusable message sequences and run them for distinct existing accounts. HOW: edit Send, Delay and nested Loop blocks in Designer; save definitions as JSON. " +
                         "In Run users, import playerId,token,scenario CSV or enter accounts, select Direct TCP/TLS and start enabled users. Each user logs in automatically. Stop selected user or Stop all cancels owned sessions. JSON definitions contain no account list.";
@@ -285,6 +292,7 @@ namespace Hbs.TestClient
             _uiTimer.Stop();
             _connection.Shutdown();
             _stress.Shutdown();
+            _httpLoginLoad.Shutdown();
             _scenarios.Shutdown();
         }
 
